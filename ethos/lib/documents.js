@@ -6,7 +6,11 @@
 // Each tile links straight to the PDF, which opens in the browser's own PDF viewer.
 
 // The sections, in the order they're shown. A company appears once it has a document.
-export const companies = ["Ethos Group of Companies CPbc. LLC.", "Ethos Institute"];
+export const companies = [
+  "Ethos Group of Companies CPbc. LLC.",
+  "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+  "Ethos Institute",
+];
 
 export const documents = [
   {
@@ -37,6 +41,13 @@ export const documents = [
     number: "32X923/2026/01",
     title: "Policy on the Ethos Senate and Student Councils",
     date: "2026-11-18",
+  },
+  {
+    file: "empc-ch-1-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/CH-1/2026",
+    title: "Charter of Establishment of Private Medical Centres Worldwide",
+    date: "2026-12-08",
   },
 ];
 

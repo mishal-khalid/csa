@@ -1,69 +1,42 @@
-import { byCompany, pdfUrl, previewUrl, shortDate } from "@/lib/documents";
+import Link from "next/link";
+import { Footer, Header, Page } from "@/app/chrome";
+import { cardUrl, withDocuments } from "@/lib/documents";
 
-const EMAIL = "hello@ethos.com.csa";
-
+// The home page: a folder card for each institution, opening its page of documents.
 export default function Home() {
-  const sections = byCompany();
+  const institutions = withDocuments();
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-5 sm:px-8">
-      <header className="pt-10 sm:pt-14">
-        {/* eslint-disable-next-line @next/next/no-img-element -- a small SVG, nothing to optimise */}
-        <img src="/brand/ethos-lockup.svg" alt="Ethos Group of Companies" width={964} height={294} className="h-11 w-auto sm:h-14" />
-        <hr className="mt-8 border-neutral-200 sm:mt-10" />
+    <Page>
+      <Header>
         <h1 className="mt-8 text-3xl font-medium tracking-tight sm:mt-10 sm:text-4xl">Documents</h1>
-      </header>
+      </Header>
 
       <main className="flex-1 pb-24">
-        {sections.length === 0 ? (
-          <p className="mt-10 text-neutral-500">No documents yet.</p>
+        {institutions.length === 0 ? (
+          <p className="mt-10 text-center text-neutral-500">No documents yet.</p>
         ) : (
-          sections.map(({ company, documents }) => (
-            <section key={company} aria-labelledby={slug(company)} className="mt-12 sm:mt-14">
-              <h2 id={slug(company)} className="text-sm font-medium text-neutral-500">
-                {company}
-              </h2>
-              <ul className="mt-5 grid grid-cols-2 gap-x-5 gap-y-10 sm:grid-cols-3 sm:gap-x-8 lg:grid-cols-4">
-                {documents.map((doc) => (
-                  <li key={doc.file}>
-                    <a
-                      href={pdfUrl(doc)}
-                      className="group block rounded-sm outline-offset-4 focus-visible:outline-2 focus-visible:outline-dill"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP, see scripts/previews.mjs */}
-                      <img
-                        src={previewUrl(doc)}
-                        alt=""
-                        width={800}
-                        height={1132}
-                        loading="lazy"
-                        className="aspect-[1/1.415] w-full border border-neutral-200 object-cover object-top"
-                      />
-                      <p className="mt-3 text-[15px] leading-snug font-medium">{doc.title}</p>
-                      <p className="mt-1.5 text-sm text-neutral-500">
-                        {doc.number} · {shortDate(doc.date)}
-                      </p>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))
+          <ul className="mt-12 flex flex-wrap justify-center gap-x-5 gap-y-10 sm:mt-14 sm:gap-x-8">
+            {institutions.map((institution) => (
+              <li key={institution.slug} className="w-[calc(50%-0.625rem)] sm:w-64 lg:w-72">
+                <Link
+                  href={`/${institution.slug}`}
+                  className="group block rounded-[1.25rem] outline-offset-4 focus-visible:outline-2 focus-visible:outline-dill"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized WebP, see scripts/cards.mjs */}
+                  <img src={cardUrl(institution)} alt="" width={800} height={800} className="aspect-square w-full" />
+                  <p className="mt-3 text-[15px] leading-snug font-medium">{institution.name}</p>
+                  <p className="mt-1.5 text-sm text-neutral-500">
+                    {institution.documents.length} {institution.documents.length === 1 ? "document" : "documents"}
+                  </p>
+                </Link>
+              </li>
+            ))}
+          </ul>
         )}
       </main>
 
-      <footer className="border-t border-neutral-200 py-8 text-sm text-neutral-500">
-        <a href={`mailto:${EMAIL}`} className="hover:text-ink">
-          {EMAIL}
-        </a>
-      </footer>
-    </div>
+      <Footer />
+    </Page>
   );
-}
-
-function slug(text) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 }

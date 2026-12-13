@@ -5,11 +5,13 @@
 //
 // Each tile links straight to the PDF, which opens in the browser's own PDF viewer.
 
-// The sections, in the order they're shown. A company appears once it has a document.
-export const companies = [
-  "Ethos Group of Companies CPbc. LLC.",
-  "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
-  "Ethos Institute",
+// The institutions, in the order their folders are shown on the home page. Each has its own page
+// at /<slug> with its documents; a new one needs its card in art/cards/<slug>.svg (then
+// `npm run cards`). An institution shows once it has a document.
+export const institutions = [
+  { slug: "ethos-group", name: "Ethos Group of Companies CPbc. LLC." },
+  { slug: "ethos-medicine", name: "Ethos Medicine and Pharmaceuticals Corporation CPbc." },
+  { slug: "ethos-institute", name: "Ethos Institute" },
 ];
 
 export const documents = [
@@ -53,22 +55,25 @@ export const documents = [
 
 export const pdfUrl = (doc) => `/documents/${doc.file}.pdf`;
 export const previewUrl = (doc) => `/previews/${doc.file}.webp`;
+export const cardUrl = (institution) => `/cards/${institution.slug}.webp`;
 
-// The sections with their documents, newest first within each.
-export function byCompany() {
-  const known = new Set(companies);
+// The institutions that have documents, each with its documents newest first.
+export function withDocuments() {
+  const known = new Set(institutions.map((i) => i.name));
   const unknown = documents.map((d) => d.company).filter((c) => !known.has(c));
-  if (unknown.length) throw new Error(`Add these companies to the list in lib/documents.js: ${[...new Set(unknown)].join(", ")}`);
+  if (unknown.length) throw new Error(`Add these to the institutions in lib/documents.js: ${[...new Set(unknown)].join(", ")}`);
 
-  return companies
-    .map((company) => ({
-      company,
+  return institutions
+    .map((institution) => ({
+      ...institution,
       documents: documents
-        .filter((d) => d.company === company)
+        .filter((d) => d.company === institution.name)
         .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number)),
     }))
-    .filter((section) => section.documents.length > 0);
+    .filter((institution) => institution.documents.length > 0);
 }
+
+export const findInstitution = (slug) => withDocuments().find((i) => i.slug === slug);
 
 // "12 Nov 2026"
 export function shortDate(iso) {

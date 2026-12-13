@@ -51,6 +51,13 @@ export const documents = [
     title: "Charter of Establishment of Private Medical Centres Worldwide",
     date: "2026-12-08",
   },
+  {
+    file: "empc-j-2-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/J-2/2026",
+    title: "Joint Directive on Centre Operations and Facilities",
+    date: "2026-12-08",
+  },
 ];
 
 export const pdfUrl = (doc) => `/documents/${doc.file}.pdf`;

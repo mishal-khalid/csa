@@ -1,8 +1,8 @@
 import "./globals.css";
 
-// The Ethos documents portal (ethos.agee.pro, in-world ethos.com.csa): one page, a grid of the Ethos
-// Group's documents, each opening its PDF in the browser's own viewer. It shares nothing with the
-// CSA sites in this repository.
+// The Ethos documents portal (ethos.agee.pro, in-world ethos.com.csa): a home page of folder cards,
+// one per institution, each opening a page with a grid of its documents; every document opens its
+// PDF in the browser's own viewer. It shares nothing with the CSA sites in this repository.
 
 // Link previews need the full public address: SITE_URL if set, else the Vercel project's production
 // domain (Vercel sets it at build time), else the local dev server.

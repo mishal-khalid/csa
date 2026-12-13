@@ -58,13 +58,36 @@ export const documents = [
     title: "Joint Directive on Centre Operations and Facilities",
     date: "2026-12-08",
   },
+  {
+    file: "empc-j-3-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/J-3/2026",
+    title: "Joint Announcement on the Official Logos of the Medical Centres",
+    date: "2026-12-13",
+  },
+  {
+    file: "empc-a-4-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/A-4/2026",
+    title: "Announcement on the Members of the Medical Centres Committee",
+    date: "2026-12-13",
+  },
+  {
+    file: "empc-a-5-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/A-5/2026",
+    title: "Announcement on the Members of the Pharmaceutical Affairs Committee",
+    date: "2026-12-13",
+  },
 ];
 
 export const pdfUrl = (doc) => `/documents/${doc.file}.pdf`;
 export const previewUrl = (doc) => `/previews/${doc.file}.webp`;
 export const cardUrl = (institution) => `/cards/${institution.slug}.webp`;
 
-// The institutions that have documents, each with its documents newest first.
+// The institutions that have documents, each with its documents newest first. Documents with the
+// same date keep the reverse of their order in the list above, so add each new one after the
+// ones before it (EMPC's numbers run across all its documents: CH-1, J-2, J-3, A-4...).
 export function withDocuments() {
   const known = new Set(institutions.map((i) => i.name));
   const unknown = documents.map((d) => d.company).filter((c) => !known.has(c));
@@ -75,7 +98,7 @@ export function withDocuments() {
       ...institution,
       documents: documents
         .filter((d) => d.company === institution.name)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.number.localeCompare(a.number)),
+        .sort((a, b) => b.date.localeCompare(a.date) || documents.indexOf(b) - documents.indexOf(a)),
     }))
     .filter((institution) => institution.documents.length > 0);
 }

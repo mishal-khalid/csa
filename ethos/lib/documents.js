@@ -79,6 +79,34 @@ export const documents = [
     title: "Announcement on the Members of the Pharmaceutical Affairs Committee",
     date: "2026-12-13",
   },
+  {
+    file: "empc-bc-6-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/BC-6/2026",
+    title: "Announcement on the Appointment of the Heads of the Hospitals and Clinics",
+    date: "2026-12-14",
+  },
+  {
+    file: "empc-bc-7-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/BC-7/2026",
+    title: "Announcement on the Brand Identity of Ethos General Hospital",
+    date: "2026-12-16",
+  },
+  {
+    file: "empc-a-8-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/A-8/2026",
+    title: "Announcement on the Brand Identity of Ethos Emergency",
+    date: "2026-12-16",
+  },
+  {
+    file: "empc-al-9-2026",
+    company: "Ethos Medicine and Pharmaceuticals Corporation CPbc.",
+    number: "EMPC/AL-9/2026",
+    title: "Letter of Appointment: Leadership of Ethos General Hospital Michigan",
+    date: "2026-12-16",
+  },
 ];
 
 export const pdfUrl = (doc) => `/documents/${doc.file}.pdf`;

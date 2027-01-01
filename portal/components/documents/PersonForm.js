@@ -6,27 +6,23 @@ import { inkOf } from "@/lib/signature";
 import Dialog from "../Dialog";
 import { PlusIcon, TrashIcon, UploadIcon } from "../dashboard/icons";
 import Combo from "./Combo";
-import { field, primary, problemFor, quiet, unreachable } from "./documents";
+import { base64, field, primary, problemFor, quiet, unreachable } from "./documents";
 import SignatureImage from "./SignatureImage";
 import { institutionNamed, institutionNames } from "./useLibrary";
 
-const base64 = (blob) =>
-  new Promise((done, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => done(reader.result.split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-
-export function WidthField({ value, onChange }) {
+export function Slider({ name, value, onChange, min, max, unit }) {
   return (
     <label className="flex items-center gap-4 text-[14px]">
-      <span className="font-medium">Size</span>
-      <input type="range" min={20} max={90} value={value} onChange={(e) => onChange(Number(e.target.value))} className="min-w-0 flex-1 accent-ink" />
-      <span className="w-14 text-right tabular-nums text-ink/50">{value} mm</span>
+      <span className="w-9 font-medium">{name}</span>
+      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="min-w-0 flex-1 accent-ink" />
+      <span className="w-14 text-right tabular-nums text-ink/50">
+        {value}
+        {unit}
+      </span>
     </label>
   );
 }
+export const WidthField = ({ value, onChange }) => <Slider name="Size" value={value} onChange={onChange} min={20} max={90} unit=" mm" />;
 
 // Adds someone to the signature library, or changes them: their name, a post for each institution they
 // sign for, and their one signature. The picture can be a photo of paper: only the ink is kept.

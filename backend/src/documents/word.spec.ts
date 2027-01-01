@@ -31,6 +31,14 @@ describe('reading a Word file', () => {
     expect(readWord(wordFile(table)).places.map(({ printed }) => printed)).toEqual([['Jo Smith', 'Director'], ['Sam Lee', 'Secretary']]);
   });
 
+  it('notices a stamp that’s in it already, and where its text ends', () => {
+    const seal = '<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:docPr id="1" name="Seal of the Office"/></wp:inline></w:drawing></w:r></w:p>';
+    expect(readWord(wordFile(p('{{s}}') + seal))).toMatchObject({ stamped: true });
+    expect(readWord(wordFile(p('{{s}}') + seal.replace('Seal of the Office', 'Picture 1')))).toMatchObject({ stamped: false, rightMargin: 25.4 });
+    const narrow = { 'word/document.xml': `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${p('{{s}}')}<w:sectPr><w:pgMar w:right="850"/></w:sectPr></w:body></w:document>` };
+    expect(readWord(wordFile('', narrow)).rightMargin).toBe(15);
+  });
+
   it('refuses what can’t be signed, and says why', () => {
     expect(codeOf(() => readWord(Buffer.from('%PDF-1.7')))?.code).toBe('not_a_word_file');
     expect(codeOf(() => readWord(wordFile(p('No markers'))))?.code).toBe('no_sign');

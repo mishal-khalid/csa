@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAccount } from "@/lib/session";
 import { PlusIcon } from "../dashboard/icons";
 import { DocumentsSkeleton } from "../dashboard/skeletons";
+import ByInstitution from "./ByInstitution";
 import { plural, primary } from "./documents";
 import Header from "./Header";
 import PersonForm from "./PersonForm";
@@ -29,26 +30,6 @@ export function PersonCard({ person, post, version, onPress, chosen = false }) {
   );
 }
 
-// people under each institution they sign for, institutions in order of name
-export function byInstitution(people) {
-  const groups = new Map();
-  for (const person of people) {
-    for (const post of person.posts) {
-      const { id, name } = post.institution;
-      if (!groups.has(id)) groups.set(id, { id, name, entries: [] });
-      groups.get(id).entries.push({ person, post });
-    }
-  }
-  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-// how much of the page's width an institution takes: as many cards as it has, so that small ones share a row
-const spans = [
-  ["", ""],
-  ["sm:col-span-2", "sm:grid-cols-2"],
-  ["sm:col-span-2 xl:col-span-3", "sm:grid-cols-2 xl:grid-cols-3"],
-];
-
 // The signature library, for admins: everyone who signs, under each institution they sign for.
 export default function Signatures() {
   const me = useAccount();
@@ -72,25 +53,9 @@ export default function Signatures() {
       </Header>
 
       {people.length === 0 && <p className="rounded-[28px] bg-white p-8 text-[15px] text-ink/60 ring-1 ring-black/5">No signatures yet. Add everyone who signs documents, once each.</p>}
-      <div className="grid gap-x-4 gap-y-10 sm:grid-cols-2 xl:grid-cols-3">
-        {byInstitution(people).map(({ id, name, entries }) => {
-          const [width, columns] = spans[Math.min(entries.length, 3) - 1];
-          return (
-            <section key={id} aria-labelledby={`at-${id}`} className={`flex flex-col ${width}`}>
-              <h2 id={`at-${id}`} className="mb-4 font-serif text-2xl font-semibold leading-tight tracking-tight">
-                {name}
-              </h2>
-              <ul className={`mt-auto grid gap-4 ${columns}`}>
-                {entries.map(({ person, post }) => (
-                  <li key={post.id}>
-                    <PersonCard person={person} post={post.post} version={version} onPress={() => setOpen({ person })} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </div>
+      <ByInstitution entries={people.flatMap((person) => person.posts.map((post) => ({ key: post.id, institution: post.institution, person, post })))}>
+        {({ person, post }) => <PersonCard person={person} post={post.post} version={version} onPress={() => setOpen({ person })} />}
+      </ByInstitution>
 
       {open && (
         <PersonForm

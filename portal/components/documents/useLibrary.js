@@ -3,23 +3,31 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 
-// everyone in the signature library, and the names there are to choose from when filing something, with a
-// way to load them again after a change (null until they're here)
-export function usePeople() {
-  const [people, setPeople] = useState(null);
+// Everyone in the signature library, every stamp, and the names there are to choose from when filing
+// something, each with a way to load them again after a change (null until they're here).
+function useList(name) {
+  const [list, setList] = useState(null);
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((v) => v + 1), []);
   useEffect(() => {
     let current = true;
-    api("/documents/signatories").then(
-      ({ status, data }) => current && setPeople(status === 200 ? data.signatories : []),
-      () => current && setPeople([]),
+    api(`/documents/${name}`).then(
+      ({ status, data }) => current && setList(status === 200 ? data[name] : []),
+      () => current && setList([]),
     );
     return () => {
       current = false;
     };
-  }, [version]);
-  return { people, version, reload };
+  }, [name, version]);
+  return { list, version, reload };
+}
+export function usePeople() {
+  const { list, ...rest } = useList("signatories");
+  return { people: list, ...rest };
+}
+export function useStamps() {
+  const { list, ...rest } = useList("stamps");
+  return { stamps: list, ...rest };
 }
 
 export function useChoices() {

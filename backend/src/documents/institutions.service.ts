@@ -81,6 +81,6 @@ export class InstitutionsService {
   // takes away shelves nothing is on any more (but not one just made, for something on its way)
   async tidy() {
     const before = new Date(Date.now() - 60_000);
-    await this.prisma.institution.deleteMany({ where: { createdAt: { lt: before }, documents: { none: {} }, posts: { none: {} }, drafts: { none: {} } } });
+    await this.prisma.institution.deleteMany({ where: { createdAt: { lt: before }, documents: { none: {} }, posts: { none: {} }, stamps: { none: {} }, drafts: { none: {} } } });
   }
 }

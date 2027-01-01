@@ -107,6 +107,10 @@ export interface WordFile {
   lines: WordLine[];
   // the pictures in its header and at its very top, each by its SHA-256: a letterhead's logo, usually
   logos: string[];
+  // how far in from the page's right edge its text ends, in millimetres
+  rightMargin: number;
+  // it has a stamp or a seal in it already
+  stamped: boolean;
 }
 
 // the cell straight under this one in its table, and the ones under that
@@ -183,7 +187,7 @@ export function readWord(docx: Uint8Array): WordFile {
 
   const found = new Set<string>();
   const unknown = new Set<string>();
-  const file: WordFile = { places: [], ref: false, date: false, header: [], footer: [], lines: [], logos: [] };
+  const file: WordFile = { places: [], ref: false, date: false, header: [], footer: [], lines: [], logos: [], rightMargin: 25.4, stamped: false };
   for (const { path, xml } of parts) {
     if (['ins', 'del', 'moveFrom', 'moveTo'].some((name) => all(xml, name).length > 0)) refuse('has_changes');
     const paragraphs = all(xml, 'p');
@@ -207,7 +211,12 @@ export function readWord(docx: Uint8Array): WordFile {
     const broken = left.match(/.{0,12}(\{\{|\}\}).{0,12}/);
     if (broken) unknown.add(broken[0].trim());
     if (path.includes('header')) file.logos.push(...picturesOf(files, path, null));
+    // pictures called a stamp or a seal, by whoever put them in
+    const pictures = all(xml, 'docPr', 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing');
+    file.stamped ||= pictures.some((picture) => /\b(stamp|seal)\b/i.test(`${picture.getAttribute('name')} ${picture.getAttribute('descr')}`));
     if (path === DOCUMENT) {
+      const margin = Number(all(xml, 'pgMar').at(-1)?.getAttributeNS(W, 'right'));
+      if (margin > 0) file.rightMargin = Math.round((margin / 1440) * 254) / 10;
       const top = paragraphs.slice(0, 6).flatMap((paragraph) => all(paragraph, 'blip', 'http://schemas.openxmlformats.org/drawingml/2006/main').map((blip) => blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed') ?? ''));
       file.logos.push(...picturesOf(files, path, top));
     }

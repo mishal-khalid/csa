@@ -229,6 +229,7 @@ export default function DocumentView({ id }) {
                   </li>
                 ))}
               </ul>
+              {doc.stamp && <p className="mt-4 border-t border-ink/10 pt-4 text-[13px] leading-5 text-ink/50">Stamped by {doc.stamp}.</p>}
             </section>
           )}
 

@@ -196,7 +196,7 @@ export default function Shell({ children }) {
 
         <main className="px-4 pb-12 pt-8 sm:px-6 lg:pl-[18rem] lg:pr-8 lg:pt-12">
           {/* a single document is wider: its PDF and its details side by side */}
-          <div className={`mx-auto ${/^\/(gazette\/|documents\/(?!signatures$))/.test(pathname) ? "max-w-[100rem]" : "max-w-5xl"}`}>{account ? children : skeletonFor(pathname)}</div>
+          <div className={`mx-auto ${/^\/(gazette\/|documents\/(?!(signatures|stamps)$))/.test(pathname) ? "max-w-[100rem]" : "max-w-5xl"}`}>{account ? children : skeletonFor(pathname)}</div>
         </main>
       </div>
       </AccountUpdateContext.Provider>

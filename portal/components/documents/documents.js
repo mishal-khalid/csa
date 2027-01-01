@@ -46,6 +46,9 @@ export function problemFor({ status, data }) {
     not_confirmed: "That wasn’t a fingerprint linked to your account. Nothing was signed.",
     already_there: `${data?.name ?? "This person"} is in the library already. Open their signature to add another post.`,
     not_a_signature: "That picture can’t be used as a signature.",
+    not_a_stamp: "That picture can’t be used as a stamp.",
+    stamp_there: "This institution has a stamp by this name already.",
+    no_stamp: "That stamp isn’t in the library any more. Choose another, or leave it out.",
     in_gazette: "This is published in the Gazette, so it can’t be deleted here.",
     not_found: "This is no longer here.",
     no_institution: "Choose the institution it’s from.",
@@ -65,5 +68,13 @@ export async function uploadFile(kind, file) {
   const put = await fetch(target.data.upload.url, { method: "PUT", headers: target.data.upload.headers, body: file }).catch(() => null);
   return put?.ok ? { path: target.data.path } : { problem: "The upload didn’t go through. Try again." };
 }
+
+export const base64 = (blob) =>
+  new Promise((done, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result.split(",")[1]);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
 
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

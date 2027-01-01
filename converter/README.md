@@ -17,12 +17,16 @@ Turns Word files into PDFs for the portal's Documents tab, with LibreOffice and 
 - `npm run fonts`: sends what's new, once.
 - `npm test`: the checks.
 
-## Going live
+## Online
 
-Not done yet. It needs, in this order:
+It's a Vercel project of its own, `csa-converter`, which runs `Dockerfile.vercel` as a container (a beta feature) next to the API and the database. It isn't connected to GitHub, since every push would build LibreOffice again. After changing anything here, deploy it from this folder:
 
-1. The private `documents` bucket (`npm run supabase:gazette-storage` in `backend`) and the migration (`npm run supabase:migrate`).
-2. A project of its own for the converter, built from `Dockerfile.vercel`. **The image has only been written, not built or run**: Vercel's containers are in beta, and whether LibreOffice fits has to be tried first. Its settings: `CONVERTER_KEY`, and `CONVERTER_HOSTS` with Supabase's host name.
-3. `CONVERTER_URL`, `CONVERTER_KEY` and `FONTS_KEY` in the API's settings.
-4. On the Mac, `API_URL` and `FONTS_KEY` for the live API in `.env`, then `npm run fonts:install`: macOS then runs the helper by itself whenever a font is installed (`npm run fonts:uninstall` undoes it).
-5. `npm run supabase:library-import` in `backend`, for the Ethos and World Tourism documents.
+```bash
+npx vercel deploy --prod
+```
+
+- A new project has to be set to containers first, or Vercel builds an empty site: `npx vercel project update <name> --framework container`.
+- Its settings: `CONVERTER_KEY`, and `CONVERTER_HOSTS` with Supabase's host name.
+- The API's: `CONVERTER_URL`, `CONVERTER_KEY` and `FONTS_KEY`.
+
+To have a Mac send its fonts to the live portal by itself, put `API_URL="https://api.agee.pro"` and the live `FONTS_KEY` in `.env`, then `npm run fonts:install` (`npm run fonts:uninstall` undoes it). From then on the local converter's own helper sends them there too.

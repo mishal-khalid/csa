@@ -11,7 +11,7 @@
     "test:phones:live": "node --env-file=../backend/.env.supabase --disable-warning=MODULE_TYPELESS_PACKAGE_JSON e2e/two-phones.mjs --live"
   },
   "dependencies": {
-    "next": "16.4.3",
+    "next": "16.4.5",
     "pdf-lib": "1.17.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
@@ -19,7 +19,7 @@
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.4.5",
     "playwright-core": "1.56.1",
     "tailwindcss": "^4"
   }

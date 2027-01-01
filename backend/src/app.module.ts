@@ -14,6 +14,7 @@ import { InstitutionsService } from './documents/institutions.service.js';
 import { LibraryService } from './documents/library.service.js';
 import { SignatoriesService } from './documents/signatories.service.js';
 import { SigningService } from './documents/signing.service.js';
+import { StampsService } from './documents/stamps.service.js';
 import { GazetteController, GazetteFilesController, GazettePublicController } from './gazette/gazette.controller.js';
 import { GazetteService } from './gazette/gazette.service.js';
 import { GazetteStorage } from './gazette/storage.js';
@@ -68,6 +69,7 @@ class HealthController {
     ConverterService,
     InstitutionsService,
     SignatoriesService,
+    StampsService,
     LibraryService,
     SigningService,
     SignedIn,

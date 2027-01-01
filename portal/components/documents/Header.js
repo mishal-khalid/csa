@@ -6,9 +6,10 @@ import { usePathname } from "next/navigation";
 const pages = [
   { href: "/documents", label: "Library" },
   { href: "/documents/signatures", label: "Signatures" },
+  { href: "/documents/stamps", label: "Stamps" },
 ];
 
-// The Documents tab's heading, its buttons, and the way between its two pages.
+// The Documents tab's heading, its buttons, and the way between its pages.
 export default function Header({ count, children }) {
   const pathname = usePathname();
   return (

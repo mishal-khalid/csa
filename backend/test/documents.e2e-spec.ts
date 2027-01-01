@@ -90,6 +90,7 @@ afterAll(async () => {
   await prisma.signingDraft.deleteMany({ where: { title: { contains: tag } } });
   await prisma.gazetteDocument.deleteMany({ where: { id: { in: gazetteDrafts } } });
   await prisma.signatory.deleteMany({ where: { name: { contains: tag.slice(1).toLowerCase() } } });
+  await prisma.stamp.deleteMany({ where: { institution: { name: { contains: tag } } } });
   await prisma.institution.deleteMany({ where: { name: { contains: tag } } });
   await prisma.fingerprint.deleteMany({ where: { name: { contains: tag } } });
   await prisma.user.deleteMany({ where: { email: { contains: tag.toLowerCase() } } });
@@ -102,7 +103,7 @@ let signatoryId: string;
 
 describe('access', () => {
   it('is for admins only, signatures included', async () => {
-    for (const path of ['', '/signatories', '/choices']) {
+    for (const path of ['', '/signatories', '/stamps', '/choices']) {
       expect((await request(server()).get(`/documents${path}`)).status).toBe(401);
       expect((await get(path, citizen)).status).toBe(403);
       expect((await get(path)).status).toBe(200);
@@ -138,6 +139,20 @@ describe('the signature library', () => {
   });
 });
 
+let stampId: string;
+describe('the stamps', () => {
+  it('belong to an institution, each under a name of its own', async () => {
+    const details = { institution: { name: office }, name: '', width: 38 };
+    const added = await send('post', '/stamps', details).expect(201);
+    stampId = added.body.stamp.id;
+    expect(added.body.stamp).toMatchObject({ name: office, ready: false, institution: { name: office } });
+    expect((await send('post', '/stamps', details)).body.code).toBe('stamp_there');
+    expect((await send('put', `/stamps/${stampId}/image`, { image: png(20, 20).toString('base64') })).body.code).toBe('not_a_stamp');
+    expect((await send('put', `/stamps/${stampId}/image`, { image: png(400, 400).toString('base64') }).expect(200)).body.stamp).toMatchObject({ ready: true, ratio: 1 });
+    expect((await get(`/stamps/${stampId}/image`, citizen)).status).toBe(403);
+  });
+});
+
 describe('a PDF signed somewhere else', () => {
   it('is read, filed where it belongs, and never filed twice', async () => {
     const bytes = await pdfOf(`${tag}/NT/2026/07`, `Announcement on Testing ${tag}`);
@@ -164,11 +179,11 @@ describe('a PDF signed somewhere else', () => {
 describe.runIf(running)('signing a Word file', () => {
   const file = wordFile(title(`Notice on Signing ${tag}`) + p('Reference No.: {{ref}} Date: {{date}}') + p(`Made by the ${office}, and by nobody else.`) + p('{{s}}') + p(signer) + p('Chief Tester, as typed') + p('{{sign}}'));
   const start = async (bytes: Uint8Array = file) => send('post', '/drafts', { path: await upload('word', bytes), name: 'notice.docx', today: '2027-01-02' });
-  type Draft = { id: string; revision: number; title: string; reference: string; signedOn: string; institution: { id: string } | { name: string } | null; type: string | null; places: { signatoryId: string | null; postId: string | null; width: number }[]; standIns: boolean };
+  type Draft = { id: string; revision: number; title: string; reference: string; signedOn: string; institution: { id: string } | { name: string } | null; type: string | null; places: { signatoryId: string | null; postId: string | null; width: number }[]; standIns: boolean; stamp: object | null };
   const change = (draft: Draft, extra: object = {}) => {
-    const { revision, title, reference, signedOn, type, standIns } = draft;
+    const { revision, title, reference, signedOn, type, standIns, stamp } = draft;
     const institution = draft.institution && ('id' in draft.institution ? { id: draft.institution.id } : { name: draft.institution.name });
-    return send('patch', `/drafts/${draft.id}`, { revision, title, reference, signedOn, type, standIns, institution, places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), ...extra });
+    return send('patch', `/drafts/${draft.id}`, { revision, title, reference, signedOn, type, standIns, stamp, institution, places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), ...extra });
   };
   const sign = async (draft: Draft, cookies = admin) => {
     const options = await send('post', `/drafts/${draft.id}/sign/options`, { revision: draft.revision }, cookies);
@@ -234,6 +249,33 @@ describe.runIf(running)('signing a Word file', () => {
     expect((await send('delete', `/${doc.id}`, { title: 'not it' })).body.code).toBe('not_confirmed');
     await send('delete', `/${doc.id}`, { title: doc.title }).expect(204);
     expect(await storage.get('documents', `library/${doc.id}/document.pdf`)).toBeNull();
+  }, 120_000);
+
+  it('stamps it beside the signature by itself, or wherever it’s put', async () => {
+    let draft = (await start()).body.draft;
+    expect(draft).toMatchObject({ stamped: false, stamp: { stampId, auto: true, page: 0 } });
+    const [first, second] = draft.places;
+    const post = (await get('/signatories')).body.signatories.find(({ id }: { id: string }) => id === signatoryId).posts[0];
+    draft = (await change(draft, { reference: 'X/1', places: [first, { ...second, signatoryId, postId: post.id }].map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })) }).expect(200)).body.draft;
+    const placed = (await send('post', `/drafts/${draft.id}/preview`).expect(200)).body;
+    // against the right margin (an inch, on A4) and on the page the signature is on
+    expect(placed.stamp).toMatchObject({ auto: true, page: 1, x: expect.closeTo(210 - 25.4 - 19, 0) });
+
+    // moving it changes what's signed, but the pages needn't be drawn again
+    draft = (await get(`/drafts/${draft.id}`)).body.draft;
+    const moved = (await change(draft, { stamp: { ...draft.stamp, auto: false, x: 60, y: 90, angle: -12 } }).expect(200)).body.draft;
+    expect(moved).toMatchObject({ revision: draft.revision + 1, stamp: { auto: false, x: 60, y: 90, angle: -12 } });
+    expect((await send('post', `/drafts/${draft.id}/preview`).expect(200)).body).toMatchObject({ drawn: placed.drawn, revision: moved.revision, stamp: { x: 60 } });
+    expect((await sign(draft)).body.code).toBe('changed_meanwhile');
+    // and back beside the signature, straight away
+    const back = (await change(moved, { stamp: { ...moved.stamp, auto: true, angle: 0 } }).expect(200)).body.draft;
+    expect(back.stamp).toEqual(placed.stamp);
+
+    const signed = await sign(back);
+    expect(signed.body.document).toMatchObject({ stamp: office });
+    const pdf = await PDFDocument.load(new Uint8Array(await (await fetch((await get(`/${signed.body.document.id}`)).body.links.view)).arrayBuffer()));
+    const pictures = pdf.context.enumerateIndirectObjects().filter(([, object]) => /\/Subtype \/Image/.test(String((object as { dict?: unknown }).dict ?? '')) && /\/Width 400\b/.test(String((object as { dict?: unknown }).dict)));
+    expect(pictures.length).toBeGreaterThan(0);
   }, 120_000);
 
   it('names a font it doesn’t have, and signs without it only once that’s accepted', async () => {

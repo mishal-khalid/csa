@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { AuthService, type Caller } from '../auth/auth.service.js';
 import { FingerprintsService } from '../fingerprints/fingerprints.service.js';
 import { GazetteStorage } from '../gazette/storage.js';
-import type { Prisma, SigningDraft, User } from '../generated/prisma/client.js';
+import { Prisma, type SigningDraft, type User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma.service.js';
 import { ConverterService } from './converter.js';
 import { fileIt, folderName, marksOf, type Filing, type Reading } from './filing.js';
@@ -14,10 +14,17 @@ import { InstitutionsService, institutionView, type InstitutionChoice } from './
 import { isoDay, LibraryService, sha256 } from './library.service.js';
 import { readingOfWord } from './reading.js';
 import { postUnder, signatoryNamed, SignatoriesService } from './signatories.service.js';
+import { besideSignature, placedStamp, press, type PlacedStamp } from './stamping.js';
+import { StampsService } from './stamps.service.js';
 import { fillWord, readWord, type Signature } from './word.js';
 
 const place = z.object({ kind: z.enum(['signature', 'block']), printed: z.array(z.string()), signatoryId: z.string().nullable(), postId: z.string().nullable(), width: z.number() });
 type Place = z.infer<typeof place>;
+// what a draft keeps of its file: what it says, and what placing a stamp goes by
+type Kept = Reading & { rightMargin?: number; stamped?: boolean };
+const stampOf = (draft: Pick<SigningDraft, 'stamp'>): PlacedStamp | null => placedStamp.nullable().catch(null).parse(draft.stamp ?? null);
+// one that's still to be given its place, beside the signature
+const fresh = (stamp: { id: string; width: number } | null): PlacedStamp | null => stamp && { stampId: stamp.id, auto: true, page: 0, x: 0, y: 0, width: stamp.width, angle: 0 };
 const placesOf = (draft: Pick<SigningDraft, 'places'>) => z.array(place).parse(draft.places);
 
 export interface DraftChange {
@@ -28,6 +35,7 @@ export interface DraftChange {
   institution: InstitutionChoice | null;
   type: string | null;
   places: { signatoryId: string | null; postId: string | null; width: number }[];
+  stamp: PlacedStamp | null;
   standIns: boolean;
 }
 
@@ -39,6 +47,7 @@ const choiceOf = (draft: Pick<SigningDraft, 'institutionId' | 'newInstitution'>)
 const wordOf = (id: string) => `signing/${id}/word.docx`;
 const previewOf = (id: string) => `signing/${id}/preview.pdf`;
 const asJson = (value: unknown) => value as Prisma.InputJsonValue;
+const orNull = (value: unknown) => (value === null ? Prisma.DbNull : asJson(value));
 
 // Word files on their way to being signed. A draft is filled in and looked at as often as needed; signing
 // it, with a fingerprint, makes the PDF and files it in the library.
@@ -53,6 +62,7 @@ export class SigningService {
     private readonly institutions: InstitutionsService,
     private readonly signatories: SignatoriesService,
     private readonly library: LibraryService,
+    private readonly stamps: StampsService,
   ) {}
 
   async list() {
@@ -88,11 +98,14 @@ export class SigningService {
     });
     const next = file.ref ? await this.library.nextReference(institution, filing.type, today) : null;
     const id = path.split('/')[1];
+    // stamped by itself, where the institution has a stamp and the file doesn't have one in it already
+    const stamp = institution && 'id' in institution && !file.stamped ? fresh(await this.stamps.of(institution.id)) : null;
+    const kept: Kept = { ...reading, rightMargin: file.rightMargin, stamped: file.stamped };
     const draft = await this.prisma.signingDraft.create({
       data: {
         id, fileName, title: reading.title || fileName.replace(/\.docx$/i, ''), reference: file.ref ? (next ?? '') : reading.reference, signedOn: new Date(`${today}T00:00:00Z`), hasRef: file.ref, hasDate: file.date,
         institutionId: institution && 'id' in institution ? institution.id : null, newInstitution: institution && 'name' in institution ? institution.name : null,
-        type: filing.type, places: asJson(places), reading: asJson(reading), filedBy: asJson(filing.by), createdById: me.id,
+        type: filing.type, places: asJson(places), stamp: orNull(stamp), reading: asJson(kept), filedBy: asJson(filing.by), createdById: me.id,
       },
       include: withShelf,
     });
@@ -117,18 +130,39 @@ export class SigningService {
       if (!reference || reference === suggested) reference = (await this.library.nextReference(change.institution, type, change.signedOn)) ?? '';
     }
     const after = { title: change.title, reference, signedOn: change.signedOn, institution: change.institution, type, places: change.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })) };
+    const pages = JSON.stringify(after) !== JSON.stringify(before);
+    const stamp = await this.stampFor(draft, change);
+    const restamped = JSON.stringify(stamp) !== JSON.stringify(stampOf(draft));
     const { count } = await this.prisma.signingDraft.updateMany({
       where: { id, revision: change.revision },
       data: {
         title: after.title, reference, signedOn: new Date(`${after.signedOn}T00:00:00Z`), type, standIns: change.standIns,
         institutionId: change.institution && 'id' in change.institution ? change.institution.id : null, newInstitution: change.institution && 'name' in change.institution ? change.institution.name : null,
         places: asJson(places.map((one, i) => ({ ...one, ...after.places[i] }))),
-        // accepting other fonts changes nothing on the page
-        ...(JSON.stringify(after) === JSON.stringify(before) ? {} : { revision: { increment: 1 } }),
+        stamp: orNull(stamp),
+        // accepting other fonts changes nothing that's signed
+        ...(pages || restamped ? { revision: { increment: 1 } } : {}),
+        // the stamp goes on top of the pages, so they needn't be made again for it
+        ...(!pages && restamped && draft.previewOf === draft.revision ? { previewOf: { increment: 1 } } : {}),
       },
     });
     if (count !== 1) throw new ConflictException({ code: 'changed_meanwhile' });
-    return this.get(id);
+    const now = await this.find(id);
+    return this.view(now.previewOf === now.revision ? await this.settled(now) : now);
+  }
+
+  // The stamp a draft has after a change. One that was its institution's goes with the institution; and one
+  // the portal placed follows the signature again whenever the pages change (preview).
+  private async stampFor(draft: Draft, { institution, stamp }: DraftChange): Promise<PlacedStamp | null> {
+    const before = stampOf(draft);
+    const at = institution && 'id' in institution ? institution.id : null;
+    if (at !== draft.institutionId && JSON.stringify(stamp) === JSON.stringify(before) && !(draft.reading as unknown as Kept).stamped) {
+      const old = before && (await this.stamps.ready(before.stampId));
+      if (!before || old?.institutionId === draft.institutionId) return fresh(await this.stamps.of(at));
+    }
+    if (JSON.stringify(stamp) === JSON.stringify(before)) return before;
+    if (stamp && !(await this.stamps.ready(stamp.stampId))) throw new BadRequestException({ code: 'no_stamp' });
+    return stamp?.auto ? { ...stamp, page: 0, x: 0, y: 0 } : stamp;
   }
 
   async remove(id: string) {
@@ -137,18 +171,38 @@ export class SigningService {
     await this.institutions.tidy();
   }
 
-  // A link to the PDF as it would be signed, made once for each revision.
+  // A link to the PDF as it would be signed, drawn only when what's on its pages has changed, and the stamp
+  // that goes on top of it. `drawn` says whether it's the same drawing as before.
   async preview(id: string) {
     let draft = await this.find(id);
+    let pdf: Uint8Array | null = null;
     if (draft.previewOf !== draft.revision) {
-      const { pdf, missing, instead } = await this.make(draft, true);
+      const made = await this.make(draft, true);
+      pdf = made.pdf;
       await this.storage.put('documents', previewOf(id), pdf);
       // the font that took a missing one's place is named too, where it isn't clear which was missing
-      const fonts = missing.length ? missing : instead.map((name) => `(${name})`);
-      await this.prisma.signingDraft.updateMany({ where: { id, revision: draft.revision }, data: { previewOf: draft.revision, missingFonts: fonts } });
-      draft = { ...draft, missingFonts: fonts };
+      const fonts = made.missing.length ? made.missing : made.instead.map((name) => `(${name})`);
+      const stamp = stampOf(draft);
+      // the signature may have moved, and the stamp with it
+      const again = stamp?.auto ? { ...stamp, page: 0 } : stamp;
+      await this.prisma.signingDraft.updateMany({ where: { id, revision: draft.revision }, data: { previewOf: draft.revision, missingFonts: fonts, drawn: { increment: 1 }, stamp: orNull(again) } });
+      draft = { ...draft, missingFonts: fonts, drawn: draft.drawn + 1, stamp: again };
     }
-    return { revision: draft.revision, missingFonts: draft.missingFonts, url: await this.storage.signedUrl('documents', previewOf(id), 600) };
+    draft = await this.settled(draft, pdf);
+    return { revision: draft.revision, drawn: draft.drawn, stamp: stampOf(draft), missingFonts: draft.missingFonts, url: await this.storage.signedUrl('documents', previewOf(id), 600) };
+  }
+
+  // Gives the stamp its place beside the signature, if it's still to have one, going by the last drawing.
+  private async settled(draft: Draft, drawing: Uint8Array | null = null): Promise<Draft> {
+    const stamp = stampOf(draft);
+    if (!stamp || stamp.page > 0) return draft;
+    const picture = await this.stamps.ready(stamp.stampId);
+    const preview = picture && (drawing ?? (await this.storage.get('documents', previewOf(draft.id))));
+    const { rightMargin = 25.4 } = draft.reading as unknown as Kept;
+    const at = picture && preview ? await besideSignature(preview, { width: stamp.width, ratio: picture.ratio }, { rightMargin, signatureWidths: placesOf(draft).map(({ width }) => width) }) : null;
+    const placed = at && { ...stamp, ...at };
+    await this.prisma.signingDraft.updateMany({ where: { id: draft.id, revision: draft.revision }, data: { stamp: orNull(placed) } });
+    return { ...draft, stamp: placed };
   }
 
   // the first half of signing: asks for a fingerprint of whoever is doing it
@@ -174,6 +228,9 @@ export class SigningService {
     file.setSubject(draft.reference);
     file.setAuthor(shelf.name);
     file.setCreator('CSA Portal');
+    const stamp = stampOf(draft);
+    const picture = stamp && (await this.stamps.ready(stamp.stampId));
+    if (stamp && picture) await press(file, picture, stamp);
     const pdf = await file.save();
 
     const documentId = randomUUID();
@@ -190,7 +247,7 @@ export class SigningService {
         if (count !== 1) throw new ConflictException({ code: 'changed_meanwhile' });
         await tx.libraryDocument.create({
           data: {
-            ...placed, id: documentId, source: 'SIGNED', institutionId: shelf.id, language: about.language, path, wordPath: word ? wordPath : null, pages: file.getPageCount(), size: pdf.length, sha256: sha256(pdf), marks: marksOf(about), createdById: me.id,
+            ...placed, id: documentId, source: 'SIGNED', institutionId: shelf.id, language: about.language, path, wordPath: word ? wordPath : null, pages: file.getPageCount(), size: pdf.length, sha256: sha256(pdf), stamp: picture?.name, marks: marksOf(about), createdById: me.id,
             // as the document has it: with {{s}}, the post is the one typed in Word
             signatures: { create: signatures.map(({ name, post }, i) => ({ place: i + 1, name, post: (places[i].kind === 'signature' && postUnder(places[i].printed, name)) || post, signatoryId: places[i].signatoryId })) },
           },
@@ -202,7 +259,7 @@ export class SigningService {
     }
     await this.storage.remove('documents', [wordOf(id), previewOf(id)]).catch(() => undefined);
     const names = signatures.map(({ name }) => name).join('; ');
-    await this.auth.record('DOCUMENT_SIGNED', me.id, caller, { targetId: documentId, detail: `${draft.reference || draft.title}: ${names} (fingerprint “${fingerprint.name}”${draft.missingFonts.length ? '; other fonts accepted' : ''})` });
+    await this.auth.record('DOCUMENT_SIGNED', me.id, caller, { targetId: documentId, detail: `${draft.reference || draft.title}: ${names}${picture ? `; stamped ${picture.name}` : ''} (fingerprint “${fingerprint.name}”${draft.missingFonts.length ? '; other fonts accepted' : ''})` });
     return this.library.get(documentId);
   }
 
@@ -220,6 +277,10 @@ export class SigningService {
     // what's signed has been looked at
     if (draft.previewOf !== revision) throw new ConflictException({ code: 'changed_meanwhile' });
     if (draft.missingFonts.length && !draft.standIns) refuse('fonts_missing');
+    const stamp = stampOf(draft);
+    // it has its place, and hasn't been deleted from the library meanwhile
+    if (stamp?.page === 0) throw new ConflictException({ code: 'changed_meanwhile' });
+    if (stamp && !(await this.stamps.ready(stamp.stampId))) refuse('no_stamp');
   }
 
   // who signs in each place, in order; null where nobody can yet
@@ -260,6 +321,9 @@ export class SigningService {
       by: draft.filedBy as Filing['by'],
       places: placesOf(draft),
       missingFonts: draft.previewOf === draft.revision ? draft.missingFonts : [],
+      stamp: stampOf(draft),
+      // why it isn't stamped by itself
+      stamped: Boolean((draft.reading as unknown as Kept).stamped),
       standIns: draft.standIns,
       revision: draft.revision,
       // another document with the same number, to be warned of

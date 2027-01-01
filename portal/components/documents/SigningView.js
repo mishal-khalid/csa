@@ -13,10 +13,13 @@ import DayField from "./DayField";
 import { card, field, filedBy, heading, primary, problemFor, quiet, unreachable } from "./documents";
 import FolderFields from "./FolderFields";
 import PdfPages from "./PdfPages";
-import PersonForm, { WidthField } from "./PersonForm";
-import SignatureImage from "./SignatureImage";
+import PersonForm, { Slider, WidthField } from "./PersonForm";
+import SignatureImage, { usePicture } from "./SignatureImage";
 import { PersonCard } from "./Signatures";
-import { institutionNamed, useChoices, usePeople } from "./useLibrary";
+import StampForm from "./StampForm";
+import StampOnPage, { useHeldStamp } from "./StampOnPage";
+import { StampCard } from "./Stamps";
+import { institutionNamed, useChoices, usePeople, useStamps } from "./useLibrary";
 
 const label = "mb-2 block text-sm font-medium";
 const formFrom = (draft) => ({
@@ -26,8 +29,10 @@ const formFrom = (draft) => ({
   institution: draft.institution?.name ?? null,
   type: draft.type,
   places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })),
+  stamp: draft.stamp,
   standIns: draft.standIns,
 });
+const freshStamp = ({ id, width }) => ({ stampId: id, auto: true, page: 0, x: 0, y: 0, width, angle: 0 });
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // The signing screen: the document as it will be signed, and beside it who signs where and which folder
@@ -37,6 +42,7 @@ export default function SigningView({ id }) {
   const router = useRouter();
   const me = useAccount();
   const library = usePeople();
+  const stampLibrary = useStamps();
   const { choices, reload: reloadChoices } = useChoices();
   const [draft, setDraft] = useState(null);
   const [form, setForm] = useState(null);
@@ -44,6 +50,7 @@ export default function SigningView({ id }) {
   const [gone, setGone] = useState(null);
   const [picking, setPicking] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [stamping, setStamping] = useState(null);
   const [leaving, setLeaving] = useState(false);
   const [state, setState] = useState("ready");
   const [problem, setProblem] = useState(null);
@@ -101,7 +108,10 @@ export default function SigningView({ id }) {
     return () => clearTimeout(timer);
   });
 
+  // Asks for the document as it is at this revision. Its pages are only fetched again if they've been
+  // drawn again: moving the stamp, which is on top of them, doesn't do that.
   const revision = draft?.revision;
+  const drawn = useRef(null);
   useEffect(() => {
     if (!revision) return;
     let current = true;
@@ -109,16 +119,33 @@ export default function SigningView({ id }) {
       const result = await api(`/documents/drafts/${id}/preview`, { body: {} });
       if (!current) return;
       if (result.status !== 200) return setProblem(problemFor(result));
-      const res = await fetch(result.data.url);
-      if (!res.ok) throw new Error("no preview");
-      const bytes = await res.arrayBuffer();
-      if (current) setPreview({ revision: result.data.revision, missingFonts: result.data.missingFonts, bytes });
+      const { url, stamp, ...about } = result.data;
+      let bytes = null;
+      if (about.drawn !== drawn.current) {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("no preview");
+        bytes = await res.arrayBuffer();
+      }
+      if (!current) return;
+      drawn.current = about.drawn;
+      setPreview((before) => ({ ...about, bytes: bytes ?? before.bytes }));
+      // where the portal put the stamp, unless it's been moved meanwhile
+      setDraft((draft) => ({ ...draft, stamp }));
+      setForm((form) => (form.stamp?.auto || !form.stamp ? { ...form, stamp: form.stamp && stamp ? { ...stamp, width: form.stamp.width, angle: form.stamp.angle } : form.stamp && null } : form));
     })().catch(() => current && setProblem("The document couldn’t be shown. Reload the page to try again."));
     return () => {
       current = false;
     };
   }, [id, revision]);
   const onProblem = useCallback(() => setProblem("The document couldn’t be shown. Reload the page to try again."), []);
+
+  const set = useCallback((changes) => {
+    setProblem(null);
+    setForm((form) => ({ ...form, ...changes }));
+  }, []);
+  const stampInfo = stampLibrary.stamps?.find(({ id }) => id === form?.stamp?.stampId);
+  const stampSrc = usePicture(stampInfo && `stamps/${stampInfo.id}`, stampInfo?.ready, stampLibrary.version);
+  const holding = useHeldStamp(form?.stamp, (stamp) => set({ stamp }));
 
   if (gone) {
     return (
@@ -130,12 +157,8 @@ export default function SigningView({ id }) {
       </div>
     );
   }
-  if (!form || !library.people || !choices) return <GazetteEditorSkeleton />;
+  if (!form || !library.people || !stampLibrary.stamps || !choices) return <GazetteEditorSkeleton />;
 
-  const set = (changes) => {
-    setProblem(null);
-    setForm((form) => ({ ...form, ...changes }));
-  };
   const setPlace = (index, place) => set({ places: form.places.map((old, i) => (i === index ? { ...old, ...place } : old)) });
   const personAt = (index) => library.people.find((person) => person.id === form.places[index]?.signatoryId);
   // the post they'd sign in: the one at this document's institution, if they have one there
@@ -161,7 +184,7 @@ export default function SigningView({ id }) {
               : missingFonts.length && !form.standIns
                 ? "Install the missing font, or agree to sign without it."
                 : null;
-  const canSign = upToDate && !missing && state === "ready";
+  const canSign = upToDate && !missing && !holding.held && state === "ready";
 
   async function sign() {
     if (!canSign) return;
@@ -222,6 +245,15 @@ export default function SigningView({ id }) {
     );
   };
 
+  const stamp = holding.held ?? form.stamp;
+  const layer = ({ number, millimetres, ratio }) =>
+    stamp && stampInfo?.ready && stampSrc && stamp.page === number ? (
+      <StampOnPage stamp={stamp} src={stampSrc} ratio={stampInfo.ratio} millimetres={millimetres} pageRatio={ratio} name={stampInfo.name} held={Boolean(holding.held)} drag={holding.drag} turn={holding.turn} onKeyDown={holding.key} still={state !== "ready"} />
+    ) : null;
+  // this institution's own stamps first
+  const rankedStamps = stampLibrary.stamps.filter(({ ready }) => ready).sort((a, b) => Number(b.institution.name === form.institution) - Number(a.institution.name === form.institution));
+  const ownStamp = rankedStamps.find(({ institution }) => institution.name === form.institution);
+
   const found = (how) => how && filedBy[how] && `Found ${filedBy[how]}.`;
   // how the folder was found, until it's changed
   const notes = {
@@ -247,7 +279,7 @@ export default function SigningView({ id }) {
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] xl:gap-8">
         <section aria-label="The document" aria-busy={!upToDate} className="mx-auto w-full max-w-[56rem]">
           {preview ? (
-            <PdfPages bytes={preview.bytes} onProblem={onProblem} over={over} />
+            <PdfPages bytes={preview.bytes} onProblem={onProblem} over={over} layer={layer} />
           ) : (
             <p className="grid aspect-[1/1.414] place-items-center rounded-[10px] bg-white text-[15px] text-ink/50 ring-1 ring-black/5">{problem ? "The PDF couldn’t be made." : "Turning it into a PDF…"}</p>
           )}
@@ -303,6 +335,46 @@ export default function SigningView({ id }) {
                 );
               })}
             </ul>
+          </section>
+
+          <section className={card}>
+            <h2 className={heading}>Stamp</h2>
+            {stamp && stampInfo ? (
+              <div className="mt-4 rounded-[20px] ring-1 ring-ink/10">
+                <button type="button" onClick={() => setStamping("pick")} className="flex w-full items-center gap-4 rounded-[20px] p-4 text-left transition-colors duration-200 hover:bg-ink/[0.025] focus-visible:outline-2 focus-visible:outline-ink">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- from memory, nothing to optimise */}
+                  {stampSrc ? <img src={stampSrc} alt="" className="size-14 shrink-0 object-contain" /> : <span className="size-14 shrink-0" />}
+                  <span className="min-w-0 flex-1 text-[15px] font-medium leading-5">{stampInfo.name}</span>
+                  <PenIcon className="size-[18px] shrink-0 text-ink/40" />
+                </button>
+                <div className="space-y-3 border-t border-ink/10 px-4 py-3.5">
+                  <Slider name="Size" value={stamp.width} onChange={(width) => set({ stamp: { ...form.stamp, width } })} min={20} max={60} unit=" mm" />
+                  <Slider name="Turn" value={stamp.angle} onChange={(angle) => set({ stamp: { ...form.stamp, angle } })} min={-180} max={180} unit="°" />
+                  <div className="flex items-center justify-between gap-3 pt-1 text-sm font-medium">
+                    {stamp.auto && stamp.angle === 0 ? (
+                      <span className="font-normal text-ink/50">Drag it on the page to move it.</span>
+                    ) : (
+                      <button type="button" onClick={() => set({ stamp: { ...form.stamp, auto: true, angle: 0 } })} className="text-ink/60 underline underline-offset-4 hover:text-ink">
+                        Put it back
+                      </button>
+                    )}
+                    <button type="button" onClick={() => set({ stamp: null })} className="text-ink/60 transition-colors hover:text-maroon">
+                      Leave it out
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <p className="mt-4 text-[15px] leading-6 text-ink/60">
+                  {draft.stamped ? "This file has a stamp in it already, so none was added." : ownStamp ? "This document won’t be stamped." : form.institution ? `There’s no stamp for ${form.institution} in the library.` : "Choose its institution, and its stamp goes beside the signature."}
+                </p>
+                <button type="button" onClick={() => (ownStamp && !draft.stamped ? set({ stamp: freshStamp(ownStamp) }) : setStamping("pick"))} className={`${quiet} mt-4 w-full`}>
+                  <PlusIcon className="size-5" />
+                  {ownStamp && !draft.stamped ? "Stamp it" : "Choose a stamp"}
+                </button>
+              </>
+            )}
           </section>
 
           <section className={card}>
@@ -413,6 +485,47 @@ export default function SigningView({ id }) {
           onSaved={() => {
             setAdding(false);
             library.reload();
+            reloadChoices();
+          }}
+        />
+      )}
+      {stamping === "pick" && (
+        <Dialog title="Which stamp?" onClose={() => setStamping(null)}>
+          <ul className="mt-6 grid gap-3 sm:grid-cols-2">
+            {rankedStamps.map((one) => (
+              <li key={one.id}>
+                <StampCard
+                  stamp={one}
+                  version={stampLibrary.version}
+                  named
+                  chosen={form.stamp?.stampId === one.id}
+                  onPress={() => {
+                    // another stamp goes where the last one was, if that was chosen by hand
+                    set({ stamp: form.stamp && !form.stamp.auto ? { ...form.stamp, stampId: one.id } : freshStamp(one) });
+                    setStamping(null);
+                  }}
+                />
+              </li>
+            ))}
+            <li>
+              <button type="button" onClick={() => setStamping("add")} className="grid h-full min-h-48 w-full place-items-center rounded-[24px] border-2 border-dashed border-ink/15 text-[15px] font-medium text-ink/60 transition-colors hover:border-ink/40 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink">
+                <span className="inline-flex items-center gap-1.5">
+                  <PlusIcon className="size-5" />
+                  Add a stamp
+                </span>
+              </button>
+            </li>
+          </ul>
+        </Dialog>
+      )}
+      {stamping === "add" && (
+        <StampForm
+          stamp={null}
+          choices={choices}
+          onClose={() => setStamping("pick")}
+          onSaved={() => {
+            setStamping("pick");
+            stampLibrary.reload();
             reloadChoices();
           }}
         />

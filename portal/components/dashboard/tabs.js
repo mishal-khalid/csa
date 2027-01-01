@@ -19,8 +19,8 @@ export const tabsFor = (account) =>
 // the skeleton for a page's address (Home's for any other)
 export function skeletonFor(pathname) {
   if (pathname.startsWith("/gazette/")) return <GazetteEditorSkeleton />;
-  if (pathname.startsWith("/documents/") && pathname !== "/documents/signatures") return <GazetteEditorSkeleton />;
-  if (pathname === "/documents/signatures") return <DocumentsSkeleton />;
+  if (/^\/documents\/(signatures|stamps)$/.test(pathname)) return <DocumentsSkeleton />;
+  if (pathname.startsWith("/documents/")) return <GazetteEditorSkeleton />;
   const Skeleton = tabs.find((tab) => tab.href === pathname)?.Skeleton ?? HomeSkeleton;
   return <Skeleton />;
 }

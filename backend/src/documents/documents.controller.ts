@@ -12,6 +12,8 @@ import { clientIp, userAgent } from '../security/request.js';
 import { LibraryService } from './library.service.js';
 import { SignatoriesService } from './signatories.service.js';
 import { SigningService } from './signing.service.js';
+import { placedStamp } from './stamping.js';
+import { StampsService } from './stamps.service.js';
 import { MOST_PLACES } from './word.js';
 
 // ---- what the portal may send ----
@@ -37,6 +39,7 @@ const draftBody = z
     institution: institution.nullable(),
     type: text(60).nullable(),
     places: z.array(z.object({ signatoryId: z.uuid().nullable(), postId: z.uuid().nullable(), width }).strict()).max(MOST_PLACES),
+    stamp: placedStamp.nullable(),
     standIns: z.boolean(),
   })
   .strict();
@@ -46,8 +49,9 @@ const signBody = z.object({ revision, reading: loginReading }).strict();
 const signatoryBody = z
   .object({ name: needed(100), width, posts: z.array(z.object({ institution, post: needed(150) }).strict()).min(1).max(20) })
   .strict();
+const stampBody = z.object({ institution, name: text(100), width: z.number().int().min(15).max(90) }).strict();
 // a PNG, in base64
-const imageBody = z.object({ image: z.base64().max(3_000_000) }).strict();
+const imageBody = z.object({ image: z.base64().max(3_900_000) }).strict();
 
 const details = { institution, type: needed(60), title: needed(300), reference: text(80), datedOn: z.iso.date() };
 const detailsBody = z.object(details).strict();
@@ -70,6 +74,7 @@ export class DocumentsController {
     private readonly library: LibraryService,
     private readonly signing: SigningService,
     private readonly signatories: SignatoriesService,
+    private readonly stamps: StampsService,
     private readonly limits: RateLimitService,
   ) {}
 
@@ -135,6 +140,45 @@ export class DocumentsController {
   async removePerson(@Param('id') id: string, @CurrentUser() me: User, @Req() req: Request) {
     await this.writing(me);
     await this.signatories.remove(uuid(id), me, caller(req));
+  }
+
+  // ---- the stamps ----
+
+  @Get('stamps')
+  @Header('Cache-Control', 'no-store')
+  async stampList() {
+    return { stamps: await this.stamps.list() };
+  }
+
+  @Post('stamps')
+  async addStamp(@Body() body: unknown, @CurrentUser() me: User, @Req() req: Request) {
+    await this.writing(me);
+    return { stamp: await this.stamps.add(parse(stampBody, body), me, caller(req)) };
+  }
+
+  @Patch('stamps/:id')
+  async changeStamp(@Param('id') id: string, @Body() body: unknown, @CurrentUser() me: User, @Req() req: Request) {
+    await this.writing(me);
+    return { stamp: await this.stamps.change(uuid(id), parse(stampBody, body), me, caller(req)) };
+  }
+
+  @Get('stamps/:id/image')
+  @Header('Cache-Control', 'no-store')
+  async stampImage(@Param('id') id: string) {
+    return new StreamableFile(await this.stamps.image(uuid(id)), { type: 'image/png' });
+  }
+
+  @Put('stamps/:id/image')
+  async setStampImage(@Param('id') id: string, @Body() body: unknown, @CurrentUser() me: User, @Req() req: Request) {
+    await this.writing(me);
+    return { stamp: await this.stamps.setImage(uuid(id), Buffer.from(parse(imageBody, body).image, 'base64'), me, caller(req)) };
+  }
+
+  @Delete('stamps/:id')
+  @HttpCode(204)
+  async removeStamp(@Param('id') id: string, @CurrentUser() me: User, @Req() req: Request) {
+    await this.writing(me);
+    await this.stamps.remove(uuid(id), me, caller(req));
   }
 
   // ---- signing ----

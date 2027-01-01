@@ -90,6 +90,10 @@ For admins: signing Word files, the signature library and the document library (
   (signature, name, post, institution, date); `{{ref}}` the number; `{{date}}` the date. `word.ts`.
 - **Signing** asks for a fingerprint linked to the account, for that draft as it was last shown. What's
   signed is on the record (`auth_events`), and the PDF's SHA-256 is kept with it.
+- **Stamping:** a document gets its institution's stamp as it's signed, if there's one in the library and
+  none in the Word file already. It goes against the right of the text, its bottom level with the end of
+  the signature's block (`stamping.ts`), and can be dragged, turned, resized or left out on the signing
+  screen. It's pressed onto the PDF as ink, so words under it can still be read.
 - **Filing** is by fixed rules, with no AI: `filing.ts` finds the institution and type, `reading.ts` the
   title, number and date, and `references.ts` the next number in each institution's own way of writing
   them. The rules also look at where earlier documents like it were put, so a correction teaches them.
@@ -97,8 +101,8 @@ For admins: signing Word files, the signature library and the document library (
   the Gazette" only makes a draft there.
 - **PDFs** are made by our own converter (`../converter`, which has its own README), with fonts from the
   Mac. A font that's missing is named, and has to be accepted before signing without it.
-- Signatures are kept in the database and fonts in private storage. Neither may ever be put in this
-  repository, which is public.
+- Signatures and stamps are kept in the database, and fonts in private storage. None of them may ever
+  be put in this repository, which is public.
 - `npm run library:import -- --dry-run` shows where the Ethos and World Tourism pages' documents would
   go; without `--dry-run` it brings them in.
 

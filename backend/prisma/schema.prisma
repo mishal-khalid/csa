@@ -48,6 +48,9 @@ enum AuthEventType {
   SIGNATURE_ADDED
   SIGNATURE_UPDATED
   SIGNATURE_DELETED
+  STAMP_ADDED
+  STAMP_UPDATED
+  STAMP_DELETED
   DOCUMENT_SIGNED
   DOCUMENT_ADDED
   DOCUMENT_UPDATED
@@ -314,6 +317,7 @@ model Institution {
   documents LibraryDocument[]
   posts     SignatoryPost[]
   drafts    SigningDraft[]
+  stamps    Stamp[]
 
   @@map("institutions")
   @@schema("portal")
@@ -357,6 +361,26 @@ model SignatoryPost {
   @@schema("portal")
 }
 
+// An institution's stamp. Most have one; where there are more, each has a name of its own. Like the
+// signatures, the stamp itself is only ever sent to an admin.
+model Stamp {
+  id            String   @id @default(uuid()) @db.Uuid
+  institutionId String   @map("institution_id") @db.Uuid
+  name          String
+  // a PNG, its height for each unit of width, and how wide it's printed (mm)
+  image         Bytes?
+  ratio         Float?
+  width         Int      @default(38)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+
+  @@unique([institutionId, name])
+  @@map("stamps")
+  @@schema("portal")
+}
+
 // A Word file on its way to being signed. `revision` goes up with every change, so what's signed is
 // always what was looked at.
 model SigningDraft {
@@ -373,6 +397,8 @@ model SigningDraft {
   type           String?
   // each place to sign, in order: { kind, printed, signatoryId, postId, width }
   places         Json     @default("[]")
+  // the stamp on it, and where: { stampId, auto, page, x, y, width, angle } (documents/stamping.ts)
+  stamp          Json?
   // what the file says about itself (documents/reading.ts), and how its folder was found
   reading        Json     @default("{}")
   filedBy        Json     @default("{}") @map("filed_by")
@@ -382,6 +408,8 @@ model SigningDraft {
   revision       Int      @default(1)
   // the revision the preview in storage was made from
   previewOf      Int?     @map("preview_of")
+  // how many times it's been drawn: moving the stamp changes the revision, but not the pages under it
+  drawn          Int      @default(0)
   createdById    String?  @map("created_by_id") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
@@ -426,6 +454,8 @@ model LibraryDocument {
   size          Int?
   // the PDF's own fingerprint: the same file is never filed twice, and a changed copy can be told
   sha256        String?       @unique
+  // whose stamp it has, if it was stamped here
+  stamp         String?
   // what its letterhead is known by, for filing the next one like it (documents/filing.ts)
   marks         String[]
   gazetteId     String?       @unique @map("gazette_id") @db.Uuid

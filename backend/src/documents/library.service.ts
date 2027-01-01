@@ -60,6 +60,7 @@ const view = (doc: Shown) => ({
   size: doc.size,
   hasWord: Boolean(doc.wordPath),
   signatures: doc.signatures.map(({ name, post }) => ({ name, post })),
+  stamp: doc.stamp,
   gazette: doc.gazette && { id: doc.gazette.id, state: doc.gazette.state, serial: doc.gazette.serial, volume: doc.gazette.volume, number: doc.gazette.number },
   addedAt: doc.createdAt.toISOString(),
 });

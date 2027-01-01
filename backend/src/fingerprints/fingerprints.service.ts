@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -10,7 +10,7 @@ import {
 import type { Fingerprint, FingerprintAccount, User } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma.service.js';
 import { AuthService, type Caller } from '../auth/auth.service.js';
-import { ChallengesService, relyingParty } from './webauthn.js';
+import { ChallengesService, relyingParty, type ChallengePurpose } from './webauthn.js';
 
 const withAccounts = { accounts: { include: { user: true } } } as const;
 type WithAccounts = Fingerprint & { accounts: (FingerprintAccount & { user: User })[] };
@@ -153,15 +153,42 @@ export class FingerprintsService {
     return options;
   }
 
+  // Asks someone who's signed in for a fingerprint linked to their own account again, to confirm one
+  // exact thing. Answers 409 if they have none: the main account links them.
+  async confirmOptions(me: User, purpose: ChallengePurpose) {
+    const own = await this.prisma.fingerprint.findMany({ where: { accounts: { some: { userId: me.id } } } });
+    if (!own.length) throw new ConflictException({ code: 'no_fingerprint' });
+    const options = await generateAuthenticationOptions({
+      rpID: relyingParty.id,
+      userVerification: 'required',
+      timeout: READ_MS,
+      allowCredentials: own.map(({ credentialId, transports }) => ({ id: credentialId, transports: transports as never })),
+    });
+    await this.challenges.issue(options.challenge, purpose, me.id);
+    return options;
+  }
+
+  // checks that it was theirs, read just now and for this very thing; returns the fingerprint, or answers 403
+  async confirm(me: User, purpose: ChallengePurpose, reading: AuthenticationResponseJSON): Promise<Fingerprint> {
+    const fingerprint = await this.prisma.fingerprint.findFirst({ where: { credentialId: reading.id, accounts: { some: { userId: me.id } } } });
+    if (!fingerprint || !(await this.verified(fingerprint, reading, purpose, me.id))) throw new ForbiddenException({ code: 'not_confirmed' });
+    return fingerprint;
+  }
+
   // Checks a fingerprint reading from the login page; if it's one of ours, notes the use and says
   // which active accounts it signs in to.
   async verifyLogin(reading: AuthenticationResponseJSON): Promise<FingerprintLogin> {
     const fingerprint = await this.prisma.fingerprint.findUnique({ where: { credentialId: reading.id }, include: withAccounts });
     if (!fingerprint) return { outcome: 'unknown' };
+    if (!(await this.verified(fingerprint, reading, 'login'))) return { outcome: 'not_verified' };
+    return { outcome: 'ok', fingerprint, accounts: accountsOf(fingerprint).filter((user) => user.active) };
+  }
 
+  // whether a reading is right for a challenge issued for this; notes the fingerprint's use if so
+  private async verified(fingerprint: Fingerprint, reading: AuthenticationResponseJSON, purpose: ChallengePurpose, userId?: string): Promise<boolean> {
     const verification = await verifyAuthenticationResponse({
       response: reading,
-      expectedChallenge: (challenge) => this.challenges.take(challenge, 'login'),
+      expectedChallenge: (challenge) => this.challenges.take(challenge, purpose, userId),
       expectedOrigin: relyingParty.origin,
       expectedRPID: relyingParty.id,
       credential: {
@@ -172,13 +199,13 @@ export class FingerprintsService {
       },
       requireUserVerification: true,
     }).catch(() => null);
-    if (!verification?.verified) return { outcome: 'not_verified' };
+    if (!verification?.verified) return false;
 
     await this.prisma.fingerprint.update({
       where: { id: fingerprint.id },
       data: { counter: BigInt(verification.authenticationInfo.newCounter), lastUsedAt: new Date() },
     });
-    return { outcome: 'ok', fingerprint, accounts: accountsOf(fingerprint).filter((user) => user.active) };
+    return true;
   }
 
   // the account, if this fingerprint is (still) linked to it and it's active

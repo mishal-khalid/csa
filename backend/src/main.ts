@@ -6,6 +6,7 @@ import { json, type NextFunction, type Request, type Response } from 'express';
 import helmetImport from 'helmet';
 import { AppModule } from './app.module.js';
 import { config } from './config.js';
+import { isFontHelperPath } from './documents/fonts.service.js';
 import { isMjsccPath, mjsccConfig } from './mjscc/config.js';
 import { sameOrigin } from './security/same-origin.middleware.js';
 
@@ -33,16 +34,18 @@ export async function createApp() {
       maxAge: 600,
     });
   });
-  // the evaluation's routes check their own site instead (MjsccModule); a local Gazette upload is a
-  // PDF, not JSON, and carries its own signed link instead
+  // the evaluation's routes check their own site instead (MjsccModule); a local upload to storage is a
+  // file, not JSON, and carries its own signed link instead; and the font helper isn't a browser, and
+  // has a key (fonts.service.ts)
   app.use((req: Request, res: Response, next: NextFunction) =>
-    isMjsccPath(req.path) || (req.method === 'PUT' && req.path === '/gazette/files/upload') ? next() : sameOrigin(req, res, next),
+    isMjsccPath(req.path) || isFontHelperPath(req.path) || (req.method === 'PUT' && req.path === '/gazette/files/upload') ? next() : sameOrigin(req, res, next),
   );
   // small JSON bodies only (64 KB: room for a Directory bulk add of a few hundred names), except the
-  // Gazette's, which carry a document's whole transcription (4 MB, under Vercel's 4.5 MB)
+  // Gazette's, which carry a document's whole transcription, signatures and lists of fonts (4 MB, under
+  // Vercel's 4.5 MB)
   const small = json({ limit: '64kb' });
   const large = json({ limit: '4mb' });
-  app.use((req: Request, res: Response, next: NextFunction) => (req.path.startsWith('/gazette/') ? large : small)(req, res, next));
+  app.use((req: Request, res: Response, next: NextFunction) => (/^\/(gazette|documents|font-helper)\//.test(req.path) ? large : small)(req, res, next));
   app.use(cookieParser());
   return app;
 }

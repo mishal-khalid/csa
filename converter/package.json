@@ -1,0 +1,17 @@
+{
+  "name": "converter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turns Word files into PDFs for the CSA Portal, with the fonts from the Mac",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "node --env-file=.env dev.mjs",
+    "start": "node server.mjs",
+    "test": "node --test",
+    "fonts": "node --env-file=.env font-helper.mjs",
+    "fonts:list": "node --env-file=.env font-helper.mjs --list",
+    "fonts:install": "node --env-file=.env font-helper.mjs --install",
+    "fonts:uninstall": "node --env-file=.env font-helper.mjs --uninstall"
+  }
+}

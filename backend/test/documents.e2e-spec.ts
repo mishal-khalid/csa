@@ -1,0 +1,254 @@
+// End-to-end checks of the Documents tab against the local test database, with files kept on this
+// computer. Signing needs the API and the converter running here as well (they reach each other over
+// HTTP, as they will online): without them those checks are left out. Each run makes its own throwaway
+// accounts, people and documents, and deletes them afterwards.
+import { createHash, randomBytes } from 'node:crypto';
+import { rm } from 'node:fs/promises';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
+import request from 'supertest';
+import { extractText, getDocumentProxy } from 'unpdf';
+import { config } from '../src/config.js';
+import { GazetteStorage } from '../src/gazette/storage.js';
+import { createApp } from '../src/main.js';
+import { PrismaService } from '../src/prisma.service.js';
+import { png } from './png.js';
+import { SoftReader } from './soft-reader.js';
+import { p, title, wordFile } from './word-file.js';
+
+const origin = config.portalOrigin;
+const tag = randomBytes(3).toString('hex').toUpperCase().replace(/\d/g, 'X');
+const office = `Testing Authority ${tag}`;
+const signer = `Jo ${tag.charAt(0)}${tag.slice(1).toLowerCase()} Smith`;
+const answers = (url: string) => fetch(`${url}/health`).then((res) => res.ok, () => false);
+const running = Boolean(config.converter) && (await answers(config.converter!.url)) && (await answers(`http://localhost:${config.port}`));
+
+let app: NestExpressApplication;
+let prisma: PrismaService;
+let storage: GazetteStorage;
+let admin: string[];
+let other: string[];
+let citizen: string[];
+const finger = new SoftReader(origin);
+const gazetteDrafts: string[] = [];
+
+const server = () => app.getHttpServer();
+const send = (method: 'post' | 'patch' | 'put' | 'delete', path: string, body: object = {}, cookies = admin) => request(server())[method](`/documents${path}`).set('Origin', origin).set('Cookie', cookies).send(body);
+const get = (path: string, cookies = admin) => request(server()).get(`/documents${path}`).set('Cookie', cookies);
+const textOf = async (pdf: Uint8Array) => (await extractText(await getDocumentProxy(new Uint8Array(pdf)), { mergePages: true })).text.replace(/\s+/g, ' ');
+
+async function sessionFor(name: string, role: 'ADMIN' | 'CITIZEN') {
+  const user = await prisma.user.create({ data: { email: `doc-${name}-${tag}@example.com`.toLowerCase(), username: `doc${name}.${tag}`.toLowerCase(), name: `Test ${name}`, role, passwordHash: 'x' } });
+  const token = randomBytes(32).toString('base64url');
+  await prisma.session.create({ data: { userId: user.id, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 3_600_000) } });
+  return { user, cookies: [`__Host-csa_session=${token}`] };
+}
+
+// puts a file where the portal would have, and returns its path
+async function upload(kind: 'word' | 'pdf', bytes: Uint8Array) {
+  const { body } = await send('post', '/uploads', { kind, size: bytes.length }).expect(200);
+  await storage.put('documents', body.path, bytes);
+  return body.path as string;
+}
+
+async function pdfOf(reference: string, name: string) {
+  const doc = await PDFDocument.create();
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const plain = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([595, 842]);
+  page.drawText(office, { x: 54, y: 800, size: 11, font: bold });
+  page.drawText(`Reference No.: ${reference}   Date: 17 December 2026`, { x: 54, y: 740, size: 10, font: plain });
+  page.drawText(name, { x: 54, y: 690, size: 20, font: bold });
+  for (let i = 0; i < 6; i++) page.drawText(`Line ${i + 1} of a test document that is long enough to be told apart by its words, ${tag}.`, { x: 54, y: 650 - i * 16, size: 10, font: plain });
+  return doc.save();
+}
+
+beforeAll(async () => {
+  app = await createApp();
+  await app.init();
+  prisma = app.get(PrismaService);
+  storage = app.get(GazetteStorage);
+  await prisma.rateLimit.deleteMany({});
+  const first = await sessionFor('admin', 'ADMIN');
+  admin = first.cookies;
+  other = (await sessionFor('other', 'ADMIN')).cookies;
+  citizen = (await sessionFor('citizen', 'CITIZEN')).cookies;
+  // a fingerprint, linked to the first admin only
+  const made = finger.add({ challenge: 'x', user: { id: 'x' } });
+  const { verifyRegistrationResponse } = await import('@simplewebauthn/server');
+  const { registrationInfo } = await verifyRegistrationResponse({ response: made as never, expectedChallenge: () => true, expectedOrigin: origin, expectedRPID: new URL(origin).hostname });
+  const { credential, credentialDeviceType } = registrationInfo!;
+  await prisma.fingerprint.create({ data: { name: `Test finger ${tag}`, credentialId: credential.id, publicKey: credential.publicKey, transports: [], deviceType: credentialDeviceType, accounts: { create: { userId: first.user.id } } } });
+});
+
+afterAll(async () => {
+  const shelves = await prisma.institution.findMany({ where: { name: { contains: tag } }, include: { documents: true, drafts: true } });
+  for (const doc of shelves.flatMap(({ documents }) => documents)) await rm(storage.localFile('documents', `library/${doc.id}`), { recursive: true, force: true });
+  for (const draft of shelves.flatMap(({ drafts }) => drafts)) await rm(storage.localFile('documents', `signing/${draft.id}`), { recursive: true, force: true });
+  for (const id of gazetteDrafts) await rm(storage.localFile('gazette-drafts', `drafts/${id}`), { recursive: true, force: true });
+  await prisma.libraryDocument.deleteMany({ where: { institution: { name: { contains: tag } } } });
+  await prisma.signingDraft.deleteMany({ where: { title: { contains: tag } } });
+  await prisma.gazetteDocument.deleteMany({ where: { id: { in: gazetteDrafts } } });
+  await prisma.signatory.deleteMany({ where: { name: { contains: tag.slice(1).toLowerCase() } } });
+  await prisma.institution.deleteMany({ where: { name: { contains: tag } } });
+  await prisma.fingerprint.deleteMany({ where: { name: { contains: tag } } });
+  await prisma.user.deleteMany({ where: { email: { contains: tag.toLowerCase() } } });
+  await prisma.rateLimit.deleteMany({});
+  await app.close();
+});
+
+const person = { name: signer, width: 40, posts: [{ institution: { name: office }, post: 'Chief Tester' }] };
+let signatoryId: string;
+
+describe('access', () => {
+  it('is for admins only, signatures included', async () => {
+    for (const path of ['', '/signatories', '/choices']) {
+      expect((await request(server()).get(`/documents${path}`)).status).toBe(401);
+      expect((await get(path, citizen)).status).toBe(403);
+      expect((await get(path)).status).toBe(200);
+    }
+  });
+
+  it('lets in only the font helper, by its key, to add fonts', async () => {
+    const check = (key: string) => request(server()).post('/font-helper/check').set('Authorization', `Bearer ${key}`).send({ fonts: ['0'.repeat(64)] });
+    expect((await check('wrong')).status).toBe(401);
+    expect((await check(config.fontsKey!)).body).toEqual({ wanted: ['0'.repeat(64)] });
+    const sha256 = createHash('sha256').update(tag).digest('hex');
+    await storage.put('documents', `fonts/${sha256}.ttf`, Buffer.from('something else'));
+    const face = { family: 'X', legacyFamily: 'X', style: 'Regular', full: 'X', postscript: 'X', weight: 400, italic: false, variable: false };
+    const added = await request(server()).post('/font-helper/add').set('Authorization', `Bearer ${config.fontsKey}`).send({ sha256, ext: 'ttf', size: 14, name: 'X.ttf', faces: [face] });
+    expect(added.body.code).toBe('wrong_font');
+    expect(await storage.get('documents', `fonts/${sha256}.ttf`)).toBeNull();
+  });
+});
+
+describe('the signature library', () => {
+  it('keeps one signature for each person, whatever posts they hold', async () => {
+    const added = await send('post', '/signatories', person).expect(201);
+    signatoryId = added.body.signatory.id;
+    expect(added.body.signatory).toMatchObject({ name: signer, ready: false, posts: [{ post: 'Chief Tester', institution: { name: office } }] });
+    expect((await send('post', '/signatories', { ...person, name: `Dr. ${signer}, PhD.` })).body.code).toBe('already_there');
+    expect((await send('put', `/signatories/${signatoryId}/image`, { image: Buffer.from('no').toString('base64') })).body.code).toBe('not_a_signature');
+    const ready = await send('put', `/signatories/${signatoryId}/image`, { image: png(300, 90).toString('base64') }).expect(200);
+    expect(ready.body.signatory).toMatchObject({ ready: true, ratio: 0.3 });
+    const postId = ready.body.signatory.posts[0].id;
+    const more = await send('patch', `/signatories/${signatoryId}`, { ...person, posts: [...person.posts, { institution: { name: office }, post: 'Secretary' }] }).expect(200);
+    expect(more.body.signatory.posts.map(({ id }: { id: string }) => id)).toContain(postId);
+    expect(more.body.signatory.posts).toHaveLength(2);
+  });
+});
+
+describe('a PDF signed somewhere else', () => {
+  it('is read, filed where it belongs, and never filed twice', async () => {
+    const bytes = await pdfOf(`${tag}/NT/2026/07`, `Announcement on Testing ${tag}`);
+    const path = await upload('pdf', bytes);
+    const { body } = await send('post', '/pdfs/read', { path, name: 'scan_1.pdf' }).expect(200);
+    expect(body.proposal).toMatchObject({ title: `Announcement on Testing ${tag}`, reference: `${tag}/NT/2026/07`, datedOn: '2026-12-17', type: 'Announcement', institution: { name: office } });
+    const { title: name, reference, datedOn, type } = body.proposal;
+    const added = await send('post', '/pdfs', { path, title: name, reference, datedOn, type, institution: { id: body.proposal.institution.id } }).expect(201);
+    expect(added.body.document).toMatchObject({ source: 'ADDED', folder: 'Announcements', year: 2026, institution: { name: office } });
+    const again = await send('post', '/pdfs/read', { path: await upload('pdf', bytes), name: 'scan_2.pdf' });
+    expect(again.body).toMatchObject({ code: 'duplicate', duplicate: { id: added.body.document.id } });
+  });
+
+  it('teaches the next one: corrected once, the same kind goes to the same folder', async () => {
+    const { documents } = (await get('')).body;
+    const doc = documents.find((one: { reference: string }) => one.reference === `${tag}/NT/2026/07`);
+    const change = { institution: { id: doc.institution.id }, type: 'harbour bulletin', title: doc.title, reference: doc.reference, datedOn: doc.datedOn };
+    expect((await send('patch', `/${doc.id}`, change).expect(200)).body.document).toMatchObject({ type: 'harbour bulletin', folder: 'harbour bulletins' });
+    const next = await send('post', '/pdfs/read', { path: await upload('pdf', await pdfOf(`${tag}/NT/2026/08`, 'Something Else Entirely')), name: 'x.pdf' });
+    expect(next.body.proposal).toMatchObject({ type: 'harbour bulletin', by: { type: 'reference', institution: 'reference' } });
+  });
+});
+
+describe.runIf(running)('signing a Word file', () => {
+  const file = wordFile(title(`Notice on Signing ${tag}`) + p('Reference No.: {{ref}} Date: {{date}}') + p(`Made by the ${office}, and by nobody else.`) + p('{{s}}') + p(signer) + p('Chief Tester, as typed') + p('{{sign}}'));
+  const start = async (bytes: Uint8Array = file) => send('post', '/drafts', { path: await upload('word', bytes), name: 'notice.docx', today: '2027-01-02' });
+  type Draft = { id: string; revision: number; title: string; reference: string; signedOn: string; institution: { id: string } | { name: string } | null; type: string | null; places: { signatoryId: string | null; postId: string | null; width: number }[]; standIns: boolean };
+  const change = (draft: Draft, extra: object = {}) => {
+    const { revision, title, reference, signedOn, type, standIns } = draft;
+    const institution = draft.institution && ('id' in draft.institution ? { id: draft.institution.id } : { name: draft.institution.name });
+    return send('patch', `/drafts/${draft.id}`, { revision, title, reference, signedOn, type, standIns, institution, places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), ...extra });
+  };
+  const sign = async (draft: Draft, cookies = admin) => {
+    const options = await send('post', `/drafts/${draft.id}/sign/options`, { revision: draft.revision }, cookies);
+    return options.status === 200 ? send('post', `/drafts/${draft.id}/sign`, { revision: draft.revision, reading: finger.read(options.body) }, cookies) : options;
+  };
+
+  it('goes from a Word file to a signed PDF in its folder, and on to a Gazette draft', async () => {
+    const started = await start();
+    expect(started.status).toBe(201);
+    let draft = started.body.draft;
+    // the name typed under {{s}} is known; the block has nobody's
+    expect(draft.places.map(({ kind, signatoryId }: { kind: string; signatoryId: string | null }) => [kind, signatoryId])).toEqual([['signature', signatoryId], ['block', null]]);
+    expect(draft).toMatchObject({ title: `Notice on Signing ${tag}`, type: 'Notice', institution: { name: office }, hasRef: true });
+
+    // not until everyone is chosen and it's been looked at
+    expect((await sign(draft)).body.code).toBe('no_reference');
+    const [, second] = draft.places;
+    const post = (await get('/signatories')).body.signatories.find(({ id }: { id: string }) => id === signatoryId).posts[0];
+    draft = (await change(draft, { reference: `${tag}/N/2027/01`, places: [draft.places[0], { ...second, signatoryId, postId: post.id }].map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })) }).expect(200)).body.draft;
+    expect((await sign(draft)).body.code).toBe('changed_meanwhile');
+
+    const preview = await send('post', `/drafts/${draft.id}/preview`).expect(200);
+    expect(preview.body.missingFonts).toEqual([]);
+    const shown = new Uint8Array(await (await fetch(preview.body.url)).arrayBuffer());
+    expect(await textOf(shown)).toContain('§1§');
+
+    // another admin has no fingerprint; a reading for one draft is no use for another
+    expect((await sign(draft, other)).body.code).toBe('no_fingerprint');
+    const options = await send('post', `/drafts/${draft.id}/sign/options`, { revision: draft.revision });
+    const reading = finger.read(options.body);
+    const elsewhere = (await start()).body.draft;
+    expect((await send('post', `/drafts/${elsewhere.id}/sign`, { revision: 1, reading })).body.code).toBe('not_confirmed');
+    await send('delete', `/drafts/${elsewhere.id}`).expect(204);
+
+    const signed = await sign(draft);
+    expect(signed.status).toBe(200);
+    const doc = signed.body.document;
+    expect(doc).toMatchObject({ source: 'SIGNED', reference: `${tag}/N/2027/01`, folder: 'Notices', year: 2027, hasWord: true, signatures: [{ name: signer, post: 'Chief Tester, as typed' }, { name: signer, post: 'Chief Tester' }] });
+    expect((await get(`/drafts/${draft.id}`)).status).toBe(404);
+
+    const { links } = (await get(`/${doc.id}`)).body;
+    const pdf = new Uint8Array(await (await fetch(links.view)).arrayBuffer());
+    const text = await textOf(pdf);
+    expect(text).toContain(`Reference No.: ${tag}/N/2027/01 Date: 2 January 2027`);
+    expect(text).toContain(`${signer} Chief Tester, as typed`);
+    expect(text).toContain(`${signer} Chief Tester ${office} Signed on 2 January 2027`);
+    expect(text).not.toMatch(/\{\{|§/);
+    const row = await prisma.libraryDocument.findUniqueOrThrow({ where: { id: doc.id } });
+    expect(row.sha256).toBe(createHash('sha256').update(pdf).digest('hex'));
+
+    // the next one continues the number
+    const next = (await start()).body.draft;
+    expect(next.reference).toBe(`${tag}/N/2027/02`);
+    await send('delete', `/drafts/${next.id}`).expect(204);
+
+    const sent = await send('post', `/${doc.id}/gazette`).expect(200);
+    gazetteDrafts.push(sent.body.gazetteId);
+    const draftInGazette = await prisma.gazetteDocument.findUniqueOrThrow({ where: { id: sent.body.gazetteId } });
+    expect(draftInGazette).toMatchObject({ state: 'DRAFT', type: 'notice', docNumber: `${tag}/N/2027/01`, title: `Notice on Signing ${tag}`, issuingBody: office, cover: false });
+    expect((draftInGazette.blocks as unknown[]).length).toBeGreaterThan(0);
+    expect((await send('post', `/${doc.id}/gazette`)).body.gazetteId).toBe(sent.body.gazetteId);
+
+    expect((await send('delete', `/${doc.id}`, { title: 'not it' })).body.code).toBe('not_confirmed');
+    await send('delete', `/${doc.id}`, { title: doc.title }).expect(204);
+    expect(await storage.get('documents', `library/${doc.id}/document.pdf`)).toBeNull();
+  }, 120_000);
+
+  it('names a font it doesn’t have, and signs without it only once that’s accepted', async () => {
+    const odd = wordFile(title(`Odd Font ${tag}`) + `<w:p><w:r><w:rPr><w:rFonts w:ascii="Nowhere Sans" w:hAnsi="Nowhere Sans"/></w:rPr><w:t>In a font nobody has.</w:t></w:r></w:p>` + p('{{s}}') + p(signer));
+    let draft = (await start(odd)).body.draft;
+    draft = (await change(draft, { type: 'Notice', institution: { name: office } }).expect(200)).body.draft;
+    expect((await send('post', `/drafts/${draft.id}/preview`).expect(200)).body.missingFonts).toEqual(['Nowhere Sans']);
+    expect((await sign(draft)).body.code).toBe('fonts_missing');
+    const accepted = (await change(draft, { standIns: true }).expect(200)).body.draft;
+    expect(accepted.revision).toBe(draft.revision);
+    expect((await sign(accepted)).status).toBe(200);
+  }, 120_000);
+
+  it('says what’s wrong with a file it can’t take', async () => {
+    expect((await start(wordFile(p('{{sing}}') + p('{{s}}')))).body).toEqual({ code: 'unknown_markers', markers: ['{{sing}}'] });
+    expect((await start(wordFile(p('nothing here')))).body.code).toBe('no_sign');
+  });
+});

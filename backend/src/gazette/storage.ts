@@ -4,17 +4,32 @@ import { dirname, join, normalize } from 'node:path';
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { config } from '../config.js';
 
-// Where the Gazette's PDFs are kept.
+// Where the portal's files are kept.
 //
 // - "gazette" is public: the published issues and appendices, which the public Gazette links to.
 // - "gazette-drafts" is private: the uploaded originals and the portal's previews, reached only
 //   through short-lived signed links.
+// - "documents" is private in the same way: the document library, Word files being signed, and the
+//   fonts they're turned into PDFs with (src/documents).
 //
 // In production that's Supabase Storage. The portal uploads straight to it with a signed upload
 // link (a function on Vercel can't take a request over 4.5 MB, and an issue can be far bigger). In
 // local development the files go in backend/.gazette-files and this API serves them itself.
 
-export type Bucket = 'gazette' | 'gazette-drafts';
+const BUCKETS = ['gazette', 'gazette-drafts', 'documents'] as const;
+export type Bucket = (typeof BUCKETS)[number];
+const isBucket = (name: unknown): name is Bucket => (BUCKETS as readonly unknown[]).includes(name);
+
+// what each kind of file is sent and kept as
+const TYPES: Record<string, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
+  ttc: 'font/collection',
+};
+export const contentTypes = Object.values(TYPES);
+export const typeOfFile = (path: string) => TYPES[path.split('.').pop() ?? ''] ?? 'application/octet-stream';
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 export interface UploadTarget {
@@ -57,19 +72,19 @@ export class GazetteStorage {
     return res;
   }
 
-  // A link the portal can PUT one PDF to, for a few minutes.
+  // A link one file can be PUT to, for a few minutes.
   async uploadTarget(bucket: Bucket, path: string): Promise<UploadTarget> {
     this.ensureReady();
     this.checkPath(path);
     if (this.storage.kind === 'supabase') {
       const res = await this.supabase('POST', `/object/upload/sign/${bucket}/${path}`, { headers: { 'x-upsert': 'true' } });
       const { url } = (await res.json()) as { url: string };
-      return { url: `${this.storage.url}/storage/v1${url}`, headers: { 'Content-Type': 'application/pdf', 'x-upsert': 'true' } };
+      return { url: `${this.storage.url}/storage/v1${url}`, headers: { 'Content-Type': typeOfFile(path), 'x-upsert': 'true' } };
     }
     const expires = Math.floor(Date.now() / 1000) + 600;
     const token = `${bucket}:${path}:${expires}`;
     const query = new URLSearchParams({ bucket, path, expires: String(expires), sig: sign(token) });
-    return { url: `${this.storage.apiUrl}/gazette/files/upload?${query}`, headers: { 'Content-Type': 'application/pdf' } };
+    return { url: `${this.storage.apiUrl}/gazette/files/upload?${query}`, headers: { 'Content-Type': typeOfFile(path) } };
   }
 
   // Checks a local upload link (local development only); returns where it may write.
@@ -77,7 +92,7 @@ export class GazetteStorage {
     if (this.storage.kind !== 'local') return null;
     const { bucket, path, expires, sig } = query;
     if (typeof bucket !== 'string' || typeof path !== 'string' || typeof expires !== 'string' || typeof sig !== 'string') return null;
-    if (bucket !== 'gazette' && bucket !== 'gazette-drafts') return null;
+    if (!isBucket(bucket)) return null;
     if (Number(expires) < Date.now() / 1000) return null;
     const expected = Buffer.from(sign(`${bucket}:${path}:${expires}`));
     const given = Buffer.from(sig);
@@ -109,7 +124,7 @@ export class GazetteStorage {
     if (this.storage.kind === 'supabase') {
       await this.supabase('POST', `/object/${bucket}/${path}`, {
         body: Buffer.from(bytes),
-        headers: { 'Content-Type': 'application/pdf', 'x-upsert': 'true', 'Cache-Control': 'max-age=300' },
+        headers: { 'Content-Type': typeOfFile(path), 'x-upsert': 'true', 'Cache-Control': 'max-age=300' },
       });
       return;
     }
@@ -151,7 +166,7 @@ export class GazetteStorage {
     if (this.storage.kind !== 'local') return null;
     const { bucket, path, expires, sig } = query;
     if (typeof bucket !== 'string' || typeof path !== 'string' || typeof expires !== 'string' || typeof sig !== 'string') return null;
-    if (bucket !== 'gazette' && bucket !== 'gazette-drafts') return null;
+    if (!isBucket(bucket)) return null;
     if (Number(expires) < Date.now() / 1000) return null;
     const expected = Buffer.from(sign(`read:${bucket}:${path}:${expires}`));
     const given = Buffer.from(sig);

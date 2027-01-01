@@ -237,3 +237,22 @@ export function GazetteEditorSkeleton() {
     </Loading>
   );
 }
+
+// the Documents tab's folders, or signatures, as cards
+export function DocumentsSkeleton() {
+  return (
+    <Loading className="space-y-8">
+      <Header title="w-64 sm:w-80" />
+      <Bar className="h-11 w-56" />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <div key={i} className="rounded-[24px] bg-white p-6 ring-1 ring-black/5">
+            <Bar className="size-6 rounded-md" />
+            <Bar className="mt-6 h-5 w-44 max-w-full" />
+            <Bar className="mt-3 h-3.5 w-28" />
+          </div>
+        ))}
+      </div>
+    </Loading>
+  );
+}

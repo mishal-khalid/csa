@@ -7,6 +7,13 @@ import { PrismaService } from './prisma.service.js';
 import { RateLimitService } from './security/rate-limit.service.js';
 import { DirectoryController } from './directory/directory.controller.js';
 import { DirectoryService } from './directory/directory.service.js';
+import { ConverterService } from './documents/converter.js';
+import { DocumentsController } from './documents/documents.controller.js';
+import { FontHelperController, FontHelperOnly, FontsService } from './documents/fonts.service.js';
+import { InstitutionsService } from './documents/institutions.service.js';
+import { LibraryService } from './documents/library.service.js';
+import { SignatoriesService } from './documents/signatories.service.js';
+import { SigningService } from './documents/signing.service.js';
 import { GazetteController, GazetteFilesController, GazettePublicController } from './gazette/gazette.controller.js';
 import { GazetteService } from './gazette/gazette.service.js';
 import { GazetteStorage } from './gazette/storage.js';
@@ -42,6 +49,8 @@ class HealthController {
     GazettePublicController,
     GazetteFilesController,
     GazetteController,
+    DocumentsController,
+    FontHelperController,
   ],
   providers: [
     PrismaService,
@@ -54,6 +63,13 @@ class HealthController {
     DirectoryService,
     GazetteStorage,
     GazetteService,
+    FontsService,
+    FontHelperOnly,
+    ConverterService,
+    InstitutionsService,
+    SignatoriesService,
+    LibraryService,
+    SigningService,
     SignedIn,
   ],
 })

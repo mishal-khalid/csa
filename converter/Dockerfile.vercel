@@ -1,0 +1,12 @@
+# The converter online: LibreOffice and the free fonts that stand in for Word's own, with the same letter
+# widths (Liberation for Times New Roman, Arial and Courier New; Carlito for Calibri; Caladea for
+# Cambria). Every other font comes from storage with each document: none are ever built in.
+FROM node:24-trixie-slim
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends libreoffice-writer-nogui fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea fonts-opensymbol ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json convert.mjs server.mjs stand-ins.mjs ./
+ENV CONTAINER=1 PORT=80 SOFFICE=/usr/bin/soffice
+EXPOSE 80
+CMD ["node", "server.mjs"]

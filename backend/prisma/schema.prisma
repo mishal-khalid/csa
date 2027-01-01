@@ -44,6 +44,15 @@ enum AuthEventType {
   GAZETTE_UPDATED
   GAZETTE_PUBLISHED
   GAZETTE_DELETED
+  // the Documents tab: targetId is the document, or whose signature it is
+  SIGNATURE_ADDED
+  SIGNATURE_UPDATED
+  SIGNATURE_DELETED
+  DOCUMENT_SIGNED
+  DOCUMENT_ADDED
+  DOCUMENT_UPDATED
+  DOCUMENT_DELETED
+  DOCUMENT_GAZETTED
 
   @@schema("portal")
 }
@@ -218,6 +227,8 @@ model DirectoryEntry {
   // an entry with anything inside it can't be deleted
   parent   DirectoryEntry?  @relation("DirectoryTree", fields: [parentId], references: [id], onDelete: Restrict)
   children DirectoryEntry[] @relation("DirectoryTree")
+  // its shelf in the document library, once it has one
+  shelf    Institution?
 
   @@index([parentId, position])
   @@map("directory_entries")
@@ -235,53 +246,238 @@ enum GazetteState {
 }
 
 model GazetteDocument {
-  id           String       @id @default(uuid()) @db.Uuid
-  state        GazetteState @default(DRAFT)
+  id            String       @id @default(uuid()) @db.Uuid
+  state         GazetteState @default(DRAFT)
   // its place in the Gazette, given when it's published and never changed: the address /g/<serial>
   // (a running count that never resets), the Volume (two a year) and the Number (from 1 each year)
-  serial       Int?         @unique
-  volume       Int?
-  number       Int?
+  serial        Int?         @unique
+  volume        Int?
+  number        Int?
   // the YYYYMMDDNN index of a document published before the portal (its old address redirects)
-  legacyIndex  String?      @unique @map("legacy_index")
+  legacyIndex   String?      @unique @map("legacy_index")
   // "csa", or "ssc" for the Salaadheeb Salaamathee Council's own section
-  body         String       @default("csa")
+  body          String       @default("csa")
   // act, order, regulation, guideline, notice; or an older kind (circular, mandate, founding...)
-  type         String
+  type          String
   // the document's own number as printed ("3/2026", "02/2026", "R-1/2026"), or a Notice's reference
-  docNumber    String?      @map("doc_number")
+  docNumber     String?      @map("doc_number")
   // the number's serial and year, for the Gazette Office's series (point 18)
-  seriesNumber Int?         @map("series_number")
-  seriesYear   Int?         @map("series_year")
+  seriesNumber  Int?         @map("series_number")
+  seriesYear    Int?         @map("series_year")
   // what the public Gazette shows as its number ("Act Number 3/2026"; older documents keep theirs)
-  reference    String?
+  reference     String?
   // a tag in place of the type's own (Director's Orders 01 and 02/2026 keep their name)
-  tag          String?
-  title        String       @default("")
-  issuingBody  String?      @map("issuing_body")
-  publishedOn  DateTime?    @map("published_on") @db.Date
-  commencesOn  DateTime?    @map("commences_on") @db.Date
+  tag           String?
+  title         String       @default("")
+  issuingBody   String?      @map("issuing_body")
+  publishedOn   DateTime?    @map("published_on") @db.Date
+  commencesOn   DateTime?    @map("commences_on") @db.Date
   // In Force, Amended or Repealed (point 34); older documents may say "Partly superseded"
-  status       String?
+  status        String?
   // "en", or "dv" for Dhivehi
-  language     String       @default("en")
+  language      String       @default("en")
   // whether the issue has a cover page in front (every type but a Notice)
-  cover        Boolean      @default(false)
+  cover         Boolean      @default(false)
   // the transcribed text, in the public Gazette's block schema
-  blocks       Json         @default("[]")
+  blocks        Json         @default("[]")
   // what the reader couldn't settle, for the review
-  notes        Json         @default("[]")
+  notes         Json         @default("[]")
   // the uploaded originals: { main: { path, name, size, pages }, appendices: [{ path, name, size, pages, number, title }] }
-  sources      Json         @default("{}")
+  sources       Json         @default("{}")
   // the published PDFs, in order: [{ label, href }]
-  files        Json         @default("[]")
-  createdById  String?      @map("created_by_id") @db.Uuid
-  publishedById String?     @map("published_by_id") @db.Uuid
-  publishedAt  DateTime?    @map("published_at")
-  createdAt    DateTime     @default(now()) @map("created_at")
-  updatedAt    DateTime     @updatedAt @map("updated_at")
+  files         Json         @default("[]")
+  createdById   String?      @map("created_by_id") @db.Uuid
+  publishedById String?      @map("published_by_id") @db.Uuid
+  publishedAt   DateTime?    @map("published_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  // the document in the library it was made from, or is listed as
+  libraryDocument LibraryDocument?
 
   @@index([state, serial])
   @@map("gazette_documents")
+  @@schema("portal")
+}
+
+// The Documents tab: Word files signed in the portal, and the library they're filed in.
+
+// A shelf in the document library: whoever issues documents, in the CSA or outside it. One that's in
+// the Directory follows its name there.
+model Institution {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  directoryId String?  @unique @map("directory_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  directory DirectoryEntry?   @relation(fields: [directoryId], references: [id], onDelete: SetNull)
+  documents LibraryDocument[]
+  posts     SignatoryPost[]
+  drafts    SigningDraft[]
+
+  @@map("institutions")
+  @@schema("portal")
+}
+
+// Someone whose signature is in the signature library. They have one signature, whatever posts they
+// hold; the signature itself is only ever sent to an admin. When someone is removed it's deleted, and
+// the documents they signed keep their name.
+model Signatory {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String
+  // a PNG of the ink alone, its height for each unit of width, and how wide it's printed (mm)
+  image     Bytes?
+  ratio     Float?
+  width     Int       @default(48)
+  removedAt DateTime? @map("removed_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  posts      SignatoryPost[]
+  signatures LibrarySignature[]
+
+  @@map("signatories")
+  @@schema("portal")
+}
+
+// A post someone signs in, at an institution.
+model SignatoryPost {
+  id            String @id @default(uuid()) @db.Uuid
+  signatoryId   String @map("signatory_id") @db.Uuid
+  institutionId String @map("institution_id") @db.Uuid
+  post          String
+  position      Int    @default(0)
+
+  signatory   Signatory   @relation(fields: [signatoryId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+
+  @@unique([signatoryId, institutionId, post])
+  @@index([institutionId])
+  @@map("signatory_posts")
+  @@schema("portal")
+}
+
+// A Word file on its way to being signed. `revision` goes up with every change, so what's signed is
+// always what was looked at.
+model SigningDraft {
+  id             String   @id @default(uuid()) @db.Uuid
+  fileName       String   @map("file_name")
+  title          String   @default("")
+  reference      String   @default("")
+  signedOn       DateTime @map("signed_on") @db.Date
+  hasRef         Boolean  @map("has_ref")
+  hasDate        Boolean  @map("has_date")
+  // the folder it's going to: an institution there already, or the name of a new one; and its type
+  institutionId  String?  @map("institution_id") @db.Uuid
+  newInstitution String?  @map("new_institution")
+  type           String?
+  // each place to sign, in order: { kind, printed, signatoryId, postId, width }
+  places         Json     @default("[]")
+  // what the file says about itself (documents/reading.ts), and how its folder was found
+  reading        Json     @default("{}")
+  filedBy        Json     @default("{}") @map("filed_by")
+  // fonts it needs that the portal doesn't have, and whether signing without them was accepted
+  missingFonts   String[] @map("missing_fonts")
+  standIns       Boolean  @default(false) @map("stand_ins")
+  revision       Int      @default(1)
+  // the revision the preview in storage was made from
+  previewOf      Int?     @map("preview_of")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  institution Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+
+  @@index([updatedAt])
+  @@map("signing_drafts")
+  @@schema("portal")
+}
+
+// where a document in the library came from
+enum LibrarySource {
+  // signed in the portal
+  SIGNED
+  // a PDF signed somewhere else
+  ADDED
+  // published in the CSA Gazette, which keeps the file
+  GAZETTE
+  // brought in from the Ethos or the World Tourism document page
+  ETHOS
+  TOURISM
+
+  @@schema("portal")
+}
+
+model LibraryDocument {
+  id            String        @id @default(uuid()) @db.Uuid
+  source        LibrarySource
+  institutionId String        @map("institution_id") @db.Uuid
+  type          String
+  year          Int
+  title         String
+  reference     String        @default("")
+  datedOn       DateTime      @map("dated_on") @db.Date
+  language      String        @default("en")
+  // the PDF, and the Word file it was made from, in the private "documents" bucket; a Gazette document
+  // has neither
+  path          String?
+  wordPath      String?       @map("word_path")
+  pages         Int?
+  size          Int?
+  // the PDF's own fingerprint: the same file is never filed twice, and a changed copy can be told
+  sha256        String?       @unique
+  // what its letterhead is known by, for filing the next one like it (documents/filing.ts)
+  marks         String[]
+  gazetteId     String?       @unique @map("gazette_id") @db.Uuid
+  createdById   String?       @map("created_by_id") @db.Uuid
+  createdAt     DateTime      @default(now()) @map("created_at")
+  updatedAt     DateTime      @updatedAt @map("updated_at")
+
+  institution Institution        @relation(fields: [institutionId], references: [id], onDelete: Restrict)
+  gazette     GazetteDocument?   @relation(fields: [gazetteId], references: [id], onDelete: SetNull)
+  signatures  LibrarySignature[]
+
+  @@index([institutionId, type, year])
+  @@map("library_documents")
+  @@schema("portal")
+}
+
+// Who signed a document in the portal, as it was printed.
+model LibrarySignature {
+  documentId  String  @map("document_id") @db.Uuid
+  place       Int
+  signatoryId String? @map("signatory_id") @db.Uuid
+  name        String
+  post        String  @default("")
+
+  document  LibraryDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  signatory Signatory?      @relation(fields: [signatoryId], references: [id], onDelete: SetNull)
+
+  @@id([documentId, place])
+  @@index([signatoryId])
+  @@map("library_signatures")
+  @@schema("portal")
+}
+
+// A font from the Mac, sent by the font helper (converter/font-helper.mjs) and kept in the private
+// "documents" bucket. One row for each face in the file.
+model Font {
+  id           String   @id @default(uuid()) @db.Uuid
+  sha256       String
+  face         Int      @default(0)
+  ext          String
+  fileName     String   @map("file_name")
+  family       String
+  legacyFamily String   @map("legacy_family")
+  style        String
+  full         String
+  postscript   String
+  weight       Int
+  italic       Boolean
+  variable     Boolean
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([sha256, face])
+  @@map("fonts")
   @@schema("portal")
 }

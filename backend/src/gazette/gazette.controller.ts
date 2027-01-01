@@ -9,7 +9,7 @@ import { RateLimitService } from '../security/rate-limit.service.js';
 import { clientIp, userAgent } from '../security/request.js';
 import type { Block, Clause, ListItem } from './blocks.js';
 import { GazetteService, STATUSES } from './gazette.service.js';
-import { GazetteStorage, MAX_FILE_BYTES } from './storage.js';
+import { GazetteStorage, MAX_FILE_BYTES, typeOfFile } from './storage.js';
 import { NEW_TYPES } from './types.js';
 
 // ---- what the portal may send ----
@@ -251,7 +251,7 @@ export class GazetteFilesController {
     const bytes = await this.storage.get(target.bucket, target.path);
     if (!bytes) throw new NotFoundException({ code: 'not_found' });
     const download = typeof query.download === 'string' ? query.download : null;
-    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Type', typeOfFile(target.path));
     res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${(download ?? 'document.pdf').replace(/"/g, '')}"`);
     // the portal shows the preview in a frame
     res.removeHeader('X-Frame-Options');

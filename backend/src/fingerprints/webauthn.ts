@@ -13,7 +13,8 @@ export const relyingParty = {
 
 const CHALLENGE_MS = 5 * 60 * 1000;
 
-export type ChallengePurpose = 'register' | 'login';
+// adding a fingerprint, signing in with one, or confirming one exact thing ("sign:<draft>:<revision>")
+export type ChallengePurpose = 'register' | 'login' | `sign:${string}`;
 
 // The random challenges a fingerprint reader signs. Each is used up by the first reading that
 // comes back with it, so a recorded reading can't be sent again.

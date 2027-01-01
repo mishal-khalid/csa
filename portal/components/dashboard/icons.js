@@ -280,3 +280,31 @@ export function ArrowDownIcon(props) {
     </svg>
   );
 }
+
+// the Documents tab: a page with a signature on it
+export function DocumentsIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" {...stroke} {...props}>
+      <path d="M11.5 2.75H6a1.5 1.5 0 0 0-1.5 1.5v11.5a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5v-9zM11.5 2.75v4h4" />
+      <path d="M7.25 13.6c.9-1.9 1.9-3 2.4-2.6.6.5-1 2.6-.3 2.8.6.2 1-1 1.6-1 .5 0 .2.9.8.9.4 0 .6-.3 1-.3" />
+    </svg>
+  );
+}
+
+// a pen (sign, or change something)
+export function PenIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" {...stroke} {...props}>
+      <path d="M12.9 4.1l3 3M4 16l.7-3.3 8.4-8.4a1.4 1.4 0 0 1 2 0l.6.6a1.4 1.4 0 0 1 0 2L7.3 15.3z" />
+    </svg>
+  );
+}
+
+export function SearchIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" {...stroke} {...props}>
+      <circle cx="9" cy="9" r="5" />
+      <path d="M12.75 12.75L16.5 16.5" />
+    </svg>
+  );
+}

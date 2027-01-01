@@ -1,5 +1,5 @@
-import { DirectoryIcon, FingerprintIcon, GazetteIcon, HomeIcon, UsersIcon } from "./icons";
-import { DirectorySkeleton, FingerprintsSkeleton, GazetteEditorSkeleton, GazetteSkeleton, HomeSkeleton, UsersSkeleton } from "./skeletons";
+import { DirectoryIcon, DocumentsIcon, FingerprintIcon, GazetteIcon, HomeIcon, UsersIcon } from "./icons";
+import { DirectorySkeleton, DocumentsSkeleton, FingerprintsSkeleton, GazetteEditorSkeleton, GazetteSkeleton, HomeSkeleton, UsersSkeleton } from "./skeletons";
 
 // The portal's tabs, in sidebar order. New tabs are added here, with a page under app/(dashboard).
 // A tab with `roles` shows only to accounts with one of them, and one marked `main` only to the
@@ -7,6 +7,7 @@ import { DirectorySkeleton, FingerprintsSkeleton, GazetteEditorSkeleton, Gazette
 export const tabs = [
   { href: "/", label: "Home", Icon: HomeIcon, Skeleton: HomeSkeleton },
   { href: "/directory", label: "Directory", Icon: DirectoryIcon, Skeleton: DirectorySkeleton },
+  { href: "/documents", label: "Documents", Icon: DocumentsIcon, roles: ["ADMIN"], Skeleton: DocumentsSkeleton },
   { href: "/gazette", label: "Gazette", Icon: GazetteIcon, roles: ["ADMIN"], Skeleton: GazetteSkeleton },
   { href: "/users", label: "Users", Icon: UsersIcon, roles: ["ADMIN"], Skeleton: UsersSkeleton },
   { href: "/fingerprints", label: "Fingerprints", Icon: FingerprintIcon, main: true, Skeleton: FingerprintsSkeleton },
@@ -18,6 +19,8 @@ export const tabsFor = (account) =>
 // the skeleton for a page's address (Home's for any other)
 export function skeletonFor(pathname) {
   if (pathname.startsWith("/gazette/")) return <GazetteEditorSkeleton />;
+  if (pathname.startsWith("/documents/") && pathname !== "/documents/signatures") return <GazetteEditorSkeleton />;
+  if (pathname === "/documents/signatures") return <DocumentsSkeleton />;
   const Skeleton = tabs.find((tab) => tab.href === pathname)?.Skeleton ?? HomeSkeleton;
   return <Skeleton />;
 }

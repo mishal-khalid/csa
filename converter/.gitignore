@@ -1,0 +1,6 @@
+.env
+node_modules
+# fonts are licensed and this repository is public: none are ever kept here
+*.ttf
+*.otf
+*.ttc

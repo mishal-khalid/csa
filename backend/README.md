@@ -82,6 +82,26 @@ Supabase Postgres, deployed on Vercel as its own project (root directory `backen
    main account. It asks for the details and the password, which is typed hidden. Other accounts
    can then be made in the portal's User Management.
 
+## The Documents tab
+
+For admins: signing Word files, the signature library and the document library (`src/documents`).
+
+- **Markers in the Word file:** `{{s}}` becomes a signature and nothing else; `{{sign}}` the whole block
+  (signature, name, post, institution, date); `{{ref}}` the number; `{{date}}` the date. `word.ts`.
+- **Signing** asks for a fingerprint linked to the account, for that draft as it was last shown. What's
+  signed is on the record (`auth_events`), and the PDF's SHA-256 is kept with it.
+- **Filing** is by fixed rules, with no AI: `filing.ts` finds the institution and type, `reading.ts` the
+  title, number and date, and `references.ts` the next number in each institution's own way of writing
+  them. The rules also look at where earlier documents like it were put, so a correction teaches them.
+- **Published Gazette documents** are filed by themselves and keep their files in the Gazette. "Send to
+  the Gazette" only makes a draft there.
+- **PDFs** are made by our own converter (`../converter`, which has its own README), with fonts from the
+  Mac. A font that's missing is named, and has to be accepted before signing without it.
+- Signatures are kept in the database and fonts in private storage. Neither may ever be put in this
+  repository, which is public.
+- `npm run library:import -- --dry-run` shows where the Ethos and World Tourism pages' documents would
+  go; without `--dry-run` it brings them in.
+
 ## Developing locally
 
 Everything runs on this machine, with a throwaway test database instead of Supabase.
@@ -90,6 +110,7 @@ Everything runs on this machine, with a throwaway test database instead of Supab
 - `npm run db:migrate`: sets the test database up.
 - `npm run db:seed-dev`: a test account (`test.user`), with the password in `.env`.
 - `npm run start:dev`: the API on http://localhost:3300.
+- `npm --prefix ../converter run dev`: the converter on port 3800, for signing (see its README).
 - `npm run test:e2e`: the end-to-end checks.
 
 ## Deploying to Vercel

@@ -1,77 +1,15 @@
 // End-to-end checks of Fingerprint Management and fingerprint sign-in against the local test
 // database. Real fingerprint readers can't run in a test, so a software one stands in: it makes a
 // passkey and signs readings exactly as a device would (WebAuthn, ES256, no attestation).
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { isoCBOR } from '@simplewebauthn/server/helpers';
 import request from 'supertest';
 import { hashPassword } from '../src/auth/passwords.js';
 import { relyingParty } from '../src/fingerprints/webauthn.js';
 import { createApp } from '../src/main.js';
 import { PrismaService } from '../src/prisma.service.js';
 import { config } from '../src/config.js';
-
-const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64url');
-
-// a fingerprint reader in software: one passkey, kept on the "device"
-class SoftReader {
-  private readonly key = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  readonly credentialId = randomBytes(16);
-  private userHandle = '';
-  private counter = 0;
-
-  constructor(private readonly origin = relyingParty.origin) {}
-
-  private publicKey() {
-    const { x, y } = this.key.publicKey.export({ format: 'jwk' });
-    // COSE: EC2 key, ES256, P-256
-    return isoCBOR.encode(new Map<number, number | Uint8Array>([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(x!, 'base64url')], [-3, Buffer.from(y!, 'base64url')]]));
-  }
-
-  // rpIdHash, flags (present, verified by fingerprint, and the new passkey when adding one), counter
-  private authenticatorData(adding: boolean) {
-    const counter = Buffer.alloc(4);
-    counter.writeUInt32BE(++this.counter);
-    const parts = [createHash('sha256').update(relyingParty.id).digest(), Buffer.from([0x01 | 0x04 | (adding ? 0x40 : 0)]), counter];
-    if (adding) {
-      const length = Buffer.alloc(2);
-      length.writeUInt16BE(this.credentialId.length);
-      parts.push(Buffer.alloc(16), length, this.credentialId, Buffer.from(this.publicKey()));
-    }
-    return Buffer.concat(parts);
-  }
-
-  private clientData(type: string, challenge: string) {
-    return Buffer.from(JSON.stringify({ type, challenge, origin: this.origin, crossOrigin: false }));
-  }
-
-  add(options: { challenge: string; user: { id: string } }) {
-    this.userHandle = options.user.id;
-    const attestationObject = isoCBOR.encode(new Map<string, unknown>([['fmt', 'none'], ['attStmt', new Map()], ['authData', this.authenticatorData(true)]]) as never);
-    return {
-      id: b64(this.credentialId),
-      rawId: b64(this.credentialId),
-      type: 'public-key',
-      response: { clientDataJSON: b64(this.clientData('webauthn.create', options.challenge)), attestationObject: b64(attestationObject), transports: ['internal'] },
-      clientExtensionResults: {},
-      authenticatorAttachment: 'platform',
-    };
-  }
-
-  read(options: { challenge: string }) {
-    const clientDataJSON = this.clientData('webauthn.get', options.challenge);
-    const authenticatorData = this.authenticatorData(false);
-    const signature = sign('sha256', Buffer.concat([authenticatorData, createHash('sha256').update(clientDataJSON).digest()]), this.key.privateKey);
-    return {
-      id: b64(this.credentialId),
-      rawId: b64(this.credentialId),
-      type: 'public-key',
-      response: { clientDataJSON: b64(clientDataJSON), authenticatorData: b64(authenticatorData), signature: b64(signature), userHandle: this.userHandle },
-      clientExtensionResults: {},
-      authenticatorAttachment: 'platform',
-    };
-  }
-}
+import { SoftReader } from './soft-reader.js';
 
 const origin = config.portalOrigin;
 const tag = randomBytes(4).toString('hex');
@@ -155,7 +93,7 @@ describe('Fingerprint Management', () => {
   });
 
   it('adds a fingerprint once, and only from a fresh challenge', async () => {
-    const reader = new SoftReader();
+    const reader = new SoftReader(relyingParty.origin);
     const { reading, response } = await add(`Front desk ${tag}`, reader);
     expect(response.status).toBe(201);
     expect(response.body.fingerprint).toMatchObject({ name: `Front desk ${tag}`, accounts: [], lastUsedAt: null });
@@ -170,12 +108,12 @@ describe('Fingerprint Management', () => {
 
   it('refuses a reading made for another site', async () => {
     const options = await send('post', '/fingerprints/options', { name: `Elsewhere ${tag}` }, mainCookies);
-    const reading = new SoftReader('https://evil.example').add(options.body);
+    const reading = new SoftReader('https://evil.example', relyingParty.id).add(options.body);
     expect((await send('post', '/fingerprints', { name: `Elsewhere ${tag}`, reading }, mainCookies)).body.code).toBe('not_verified');
   });
 
   it('renames, and deletes only with the name typed out', async () => {
-    const { response } = await add(`Spare ${tag}`, new SoftReader());
+    const { response } = await add(`Spare ${tag}`, new SoftReader(relyingParty.origin));
     const id = response.body.fingerprint.id;
     expect((await send('patch', `/fingerprints/${id}`, { name: `Spare room ${tag}` }, mainCookies)).body.fingerprint.name).toBe(`Spare room ${tag}`);
     expect((await send('delete', `/fingerprints/${id}`, { name: 'wrong' }, mainCookies)).status).toBe(400);
@@ -186,7 +124,7 @@ describe('Fingerprint Management', () => {
 });
 
 describe('signing in with a fingerprint', () => {
-  const reader = new SoftReader();
+  const reader = new SoftReader(relyingParty.origin);
   let id: string;
 
   beforeAll(async () => {
@@ -194,7 +132,7 @@ describe('signing in with a fingerprint', () => {
   });
 
   it('says when a fingerprint was never added', async () => {
-    expect((await fingerprintLogin(new SoftReader())).response.body.code).toBe('unknown_fingerprint');
+    expect((await fingerprintLogin(new SoftReader(relyingParty.origin))).response.body.code).toBe('unknown_fingerprint');
   });
 
   it('says when a fingerprint has no accounts', async () => {

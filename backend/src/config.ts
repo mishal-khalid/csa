@@ -19,6 +19,11 @@ const schema = z.object({
   SUPABASE_SECRET_KEY: z.preprocess((v) => v || undefined, z.string().min(20).optional()),
   // where this API is reached, for links to files kept on this computer (local development)
   API_URL: z.preprocess((v) => v || undefined, z.url().optional()),
+  // the Documents tab. The converter turns Word files into PDFs (../converter), and the font helper on
+  // the Mac sends it fonts; each has a key of its own. Without them, everything but that works.
+  CONVERTER_URL: z.preprocess((v) => v || undefined, z.url().optional()),
+  CONVERTER_KEY: z.preprocess((v) => v || undefined, z.string().min(32).optional()),
+  FONTS_KEY: z.preprocess((v) => v || undefined, z.string().min(32).optional()),
   // set by Vercel on its servers
   VERCEL: z.string().optional(),
 });
@@ -35,5 +40,7 @@ export const config = {
     env.SUPABASE_URL && env.SUPABASE_SECRET_KEY
       ? { kind: 'supabase' as const, url: env.SUPABASE_URL.replace(/\/$/, ''), key: env.SUPABASE_SECRET_KEY }
       : { kind: 'local' as const, apiUrl: (env.API_URL ?? `http://localhost:${env.PORT}`).replace(/\/$/, '') },
+  converter: env.CONVERTER_URL && env.CONVERTER_KEY ? { url: env.CONVERTER_URL.replace(/\/$/, ''), key: env.CONVERTER_KEY } : null,
+  fontsKey: env.FONTS_KEY ?? null,
   onVercel: Boolean(env.VERCEL),
 };

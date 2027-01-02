@@ -37,6 +37,12 @@ export class StampsService {
     return this.prisma.stamp.findFirst({ where: { institutionId, image: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true, width: true } });
   }
 
+  // those of these that are ready to be used: whose each is, and its shape
+  async shapes(ids: string[]) {
+    const stamps = await this.prisma.stamp.findMany({ where: { id: { in: ids }, image: { not: null } }, select: { id: true, ratio: true, institutionId: true } });
+    return new Map(stamps.flatMap(({ id, ratio, institutionId }) => (ratio ? [[id, { ratio, institutionId }] as const] : [])));
+  }
+
   // one that's ready to be used, with its picture
   async ready(id: string) {
     const stamp = await this.prisma.stamp.findUnique({ where: { id }, select: { ...listed, image: true, institutionId: true } });

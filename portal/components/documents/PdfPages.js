@@ -10,7 +10,8 @@ const DOTS = 1640;
 // browser. Each page's words are there for screen readers too. `over` draws something on top of each
 // place to sign (see lib/pdf.js), given where it is.
 // `layer` draws something anywhere on a page, given the page's number, width in millimetres and shape.
-export default function PdfPages({ bytes, onProblem, over, layer }) {
+// `onPages` is told how many pages there are.
+export default function PdfPages({ bytes, onProblem, over, layer, onPages }) {
   const [pdf, setPdf] = useState(null);
 
   useEffect(() => {
@@ -20,15 +21,17 @@ export default function PdfPages({ bytes, onProblem, over, layer }) {
     openPdf(bytes.slice(0))
       .then((document) => {
         opened = document;
-        if (current) setPdf(document);
-        else document.loadingTask.destroy();
+        if (current) {
+          setPdf(document);
+          onPages?.(document.numPages);
+        } else document.loadingTask.destroy();
       })
       .catch(() => current && onProblem());
     return () => {
       current = false;
       opened?.loadingTask.destroy();
     };
-  }, [bytes, onProblem]);
+  }, [bytes, onProblem, onPages]);
 
   if (!pdf) return null;
   return (

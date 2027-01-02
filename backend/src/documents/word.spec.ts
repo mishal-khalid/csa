@@ -70,9 +70,12 @@ describe('filling a Word file in', () => {
     expect(done).toBe('[signature]\nOne &amp; Co.\nChief Tester\nAn Office\nSigned on 1 January 2027\nbetween\n[signature]\nTwo\nChief Tester\nAn Office\nOn 1 January 2027');
   });
 
-  it('keeps the marker where nobody has been chosen, and marks each place for the signing screen', () => {
-    const done = textOf(fillWord(wordFile(p('{{s}}') + p('{{s}}')), { ...filling, signatures: [null, signature('Two')], marked: true }));
-    expect(done).toBe(`${placeMark(0)}{{s}}\n${placeMark(1)}[signature]`);
+  it('leaves room at each place for the signing screen to draw in, whether or not anyone has been chosen', () => {
+    const drawn = fillWord(wordFile(p('By {{s}}') + p('{{s}}') + p('{{sign}}')), { ...filling, signatures: [null, signature('Two'), null], marked: true });
+    expect(textOf(drawn)).toBe(`By ${placeMark(0)}[signature]\n${placeMark(1)}[signature]\n${placeMark(2)}[signature]`);
+    // the signature itself isn't in it
+    expect(unzipSync(drawn)['word/media/csa-signature-2.png']).not.toEqual(signature('Two').png);
+    expect(textOf(fillWord(wordFile(p('{{s}}')), { ...filling, signatures: [null] }))).toBe('{{s}}');
   });
 
   it('lets a line of a fixed height grow to fit the signature', () => {

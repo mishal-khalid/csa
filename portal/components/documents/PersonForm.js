@@ -2,13 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { inkOf } from "@/lib/signature";
+import { inkOf, pngOf } from "@/lib/signature";
 import Dialog from "../Dialog";
-import { PlusIcon, TrashIcon, UploadIcon } from "../dashboard/icons";
+import { PenIcon, PlusIcon, TrashIcon } from "../dashboard/icons";
 import Combo from "./Combo";
 import { base64, field, primary, problemFor, quiet, unreachable } from "./documents";
+import PictureButtons, { round } from "./PictureButtons";
 import SignatureImage from "./SignatureImage";
+import TouchUp from "./TouchUp";
 import { institutionNamed, institutionNames } from "./useLibrary";
+import { usePaste } from "./usePaste";
 
 export function Slider({ name, value, onChange, min, max, unit }) {
   return (
@@ -25,7 +28,8 @@ export function Slider({ name, value, onChange, min, max, unit }) {
 export const WidthField = ({ value, onChange }) => <Slider name="Size" value={value} onChange={onChange} min={20} max={90} unit=" mm" />;
 
 // Adds someone to the signature library, or changes them: their name, a post for each institution they
-// sign for, and their one signature. The picture can be a photo of paper: only the ink is kept.
+// sign for, and their one signature. The picture can be a photo of paper, or a piece of a signed page: only
+// the signature's ink is kept, and it can be touched up by hand.
 export default function PersonForm({ person, choices, onClose, onSaved }) {
   const [form, setForm] = useState({
     name: person?.name ?? "",
@@ -33,6 +37,9 @@ export default function PersonForm({ person, choices, onClose, onSaved }) {
     posts: person?.posts.length ? person.posts.map(({ post, institution }) => ({ post, institution: institution.name })) : [{ post: "", institution: "" }],
   });
   const [ink, setInk] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [reading, setReading] = useState(false);
+  const [touching, setTouching] = useState(false);
   const [problem, setProblem] = useState(null);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -42,15 +49,34 @@ export default function PersonForm({ person, choices, onClose, onSaved }) {
   };
   const setPost = (index, changes) => set({ posts: form.posts.map((one, i) => (i === index ? { ...one, ...changes } : one)) });
 
-  useEffect(() => () => ink && URL.revokeObjectURL(ink.address), [ink]);
+  useEffect(() => {
+    if (!ink) return;
+    let address;
+    let gone = false;
+    pngOf(ink).then((blob) => {
+      if (gone) return;
+      address = blob && URL.createObjectURL(blob);
+      setPreview(address);
+    });
+    return () => {
+      gone = true;
+      if (address) URL.revokeObjectURL(address);
+    };
+  }, [ink]);
 
   async function choose(file) {
-    if (!file) return;
+    if (!file || reading) return;
     setProblem(null);
-    const blob = await inkOf(file).catch(() => null);
-    if (blob) setInk({ blob, address: URL.createObjectURL(blob) });
-    else setProblem("No signature could be found in that picture. Try a clearer one, in dark ink on plain paper.");
+    setReading(true);
+    // lets that show first: reading a large picture takes a moment
+    await new Promise((done) => setTimeout(done, 40));
+    const found = await inkOf(file).catch(() => null);
+    setReading(false);
+    if (!found) return setProblem("No signature could be found in that picture. Try a clearer one, in dark ink on plain paper.");
+    setTouching(false);
+    setInk(found);
   }
+  const paste = usePaste(choose, setProblem, !removing);
 
   async function save(e) {
     e.preventDefault();
@@ -59,15 +85,17 @@ export default function PersonForm({ person, choices, onClose, onSaved }) {
     if (form.name.trim().length < 2) return setProblem("Enter their name, as documents show it.");
     if (!posts.length || posts.some(({ post, institution }) => post.trim().length < 2 || institution.trim().length < 2)) return setProblem("Give each post its name and its institution.");
     if (!ink && !person?.ready) return setProblem("Choose a picture of the signature.");
+    const image = ink && (await pngOf(ink));
+    if (ink && !image) return setProblem("There’s nothing left of the signature. Choose its picture again.");
     setBusy(true);
     setProblem(null);
     try {
       const body = { name: form.name, width: form.width, posts: posts.map(({ post, institution }) => ({ post, institution: institutionNamed(institution, choices) })) };
       const saved = person ? await api(`/documents/signatories/${person.id}`, { method: "PATCH", body }) : await api("/documents/signatories", { body });
       if (saved.status >= 300) return setProblem(problemFor(saved));
-      if (ink) {
-        const image = await api(`/documents/signatories/${saved.data.signatory.id}/image`, { method: "PUT", body: { image: await base64(ink.blob) } });
-        if (image.status >= 300) return setProblem(problemFor(image));
+      if (image) {
+        const sent = await api(`/documents/signatories/${saved.data.signatory.id}/image`, { method: "PUT", body: { image: await base64(image) } });
+        if (sent.status >= 300) return setProblem(problemFor(sent));
       }
       onSaved(saved.data.signatory.id);
     } catch {
@@ -103,49 +131,53 @@ export default function PersonForm({ person, choices, onClose, onSaved }) {
   const label = "mb-2 block text-sm font-medium";
   return (
     <Dialog title={person ? "Change a signature" : "Add a signature"} onClose={onClose}>
-      <form
-        onSubmit={save}
-        onPaste={(e) => {
-          const file = [...e.clipboardData.files].find(({ type }) => type.startsWith("image/"));
-          if (!file) return;
-          e.preventDefault();
-          choose(file);
-        }}
-        noValidate
-        className="mt-6 space-y-6"
-      >
+      <form onSubmit={save} noValidate className="mt-6 space-y-6">
         <div>
           <div className="rounded-[22px] bg-white p-5 ring-1 ring-ink/10">
-            <div className="grid min-h-24 place-items-center overflow-hidden">
-              {ink ? (
-                // eslint-disable-next-line @next/next/no-img-element -- drawn here, nothing to optimise
-                <img src={ink.address} alt="The new signature" style={{ width: `${form.width}mm` }} className="max-w-none" />
-              ) : person?.ready ? (
-                <div style={{ width: `${form.width}mm` }}>
-                  <SignatureImage person={person} className="w-full max-w-none" />
+            {touching ? (
+              <TouchUp key={ink.width * ink.height} ink={ink} onChange={setInk} />
+            ) : (
+              <div aria-busy={reading} className="grid min-h-24 place-items-center overflow-hidden">
+                {reading ? (
+                  <span className="text-[14px] text-ink/45">Reading the picture…</span>
+                ) : ink && preview ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- drawn here, nothing to optimise
+                  <img src={preview} alt="The new signature" style={{ width: `${form.width}mm` }} className="max-w-none" />
+                ) : person?.ready && !ink ? (
+                  <div style={{ width: `${form.width}mm` }}>
+                    <SignatureImage person={person} className="w-full max-w-none" />
+                  </div>
+                ) : (
+                  <span className="text-[14px] text-ink/45">No signature yet</span>
+                )}
+              </div>
+            )}
+            {touching ? (
+              <button type="button" onClick={() => setTouching(false)} className={`${quiet} mt-4 w-full`}>
+                Done
+              </button>
+            ) : (
+              <>
+                <PictureButtons again={ink || person?.ready} onFile={choose} onPaste={paste}>
+                  {ink && (
+                    <button type="button" onClick={() => setTouching(true)} disabled={!preview} aria-label="Touch up" title="Touch up" className={round}>
+                      <PenIcon className="size-5" />
+                    </button>
+                  )}
+                </PictureButtons>
+                <div className="mt-4">
+                  <WidthField value={form.width} onChange={(width) => set({ width })} />
                 </div>
-              ) : (
-                <span className="text-[14px] text-ink/45">No signature yet</span>
-              )}
-            </div>
-            <label className={`${quiet} mt-4 w-full cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink`}>
-              <UploadIcon className="size-[18px]" />
-              {ink || person?.ready ? "Choose another picture" : "Choose a picture"}
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={(e) => {
-                  choose(e.target.files[0]);
-                  e.target.value = "";
-                }}
-              />
-            </label>
-            <div className="mt-4">
-              <WidthField value={form.width} onChange={(width) => set({ width })} />
-            </div>
+              </>
+            )}
           </div>
-          <p className="mt-2 text-[13px] leading-5 text-ink/50">A photo of paper works, and so does pasting a copied picture. Only the ink is kept.</p>
+          <p className="mt-2 text-[13px] leading-5 text-ink/50">
+            {touching
+              ? "What was taken out of the picture shows faintly in red. Bring back any of it that belongs to the signature, and rub out what doesn’t."
+              : ink?.printed
+                ? "Lines or print behind the signature were taken out. If some is left, or a stroke is missing, touch it up with the pen."
+                : "A photo of paper works, and so does a piece of a signed page. Only the signature’s ink is kept."}
+          </p>
         </div>
 
         <div>

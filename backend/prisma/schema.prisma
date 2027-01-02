@@ -397,8 +397,9 @@ model SigningDraft {
   type           String?
   // each place to sign, in order: { kind, printed, signatoryId, postId, width }
   places         Json     @default("[]")
-  // the stamp on it, and where: { stampId, auto, page, x, y, width, angle } (documents/stamping.ts)
-  stamp          Json?
+  // the stamps on it, and where each is: { id, stampId, auto, page, x, y, width, angle }
+  // (documents/stamping.ts). A draft from when there could only be one may have just that one.
+  stamps         Json?    @map("stamp")
   // what the file says about itself (documents/reading.ts), and how its folder was found
   reading        Json     @default("{}")
   filedBy        Json     @default("{}") @map("filed_by")
@@ -408,7 +409,7 @@ model SigningDraft {
   revision       Int      @default(1)
   // the revision the preview in storage was made from
   previewOf      Int?     @map("preview_of")
-  // how many times it's been drawn: moving the stamp changes the revision, but not the pages under it
+  // how many times it's been drawn: only for what's printed on it, so not when a stamp is moved
   drawn          Int      @default(0)
   createdById    String?  @map("created_by_id") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at")
@@ -454,7 +455,7 @@ model LibraryDocument {
   size          Int?
   // the PDF's own fingerprint: the same file is never filed twice, and a changed copy can be told
   sha256        String?       @unique
-  // whose stamp it has, if it was stamped here
+  // whose stamp it has, if it was stamped here; more than one are kept apart with semicolons
   stamp         String?
   // what its letterhead is known by, for filing the next one like it (documents/filing.ts)
   marks         String[]

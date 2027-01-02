@@ -92,8 +92,10 @@ For admins: signing Word files, the signature library and the document library (
   signed is on the record (`auth_events`), and the PDF's SHA-256 is kept with it.
 - **Stamping:** a document gets its institution's stamp as it's signed, if there's one in the library and
   none in the Word file already. It goes against the right of the text, its bottom level with the end of
-  the signature's block (`stamping.ts`), and can be dragged, turned, resized or left out on the signing
-  screen. It's pressed onto the PDF as ink, so words under it can still be read.
+  the signature's block (`stamping.ts`). Any number of others can be added, of any institution: they line
+  up beside it, clear of each other. Each can be dragged, turned, resized or taken off on the signing
+  screen; those that haven't been moved by hand follow the signature. They're pressed onto the PDF as ink,
+  so words under them can still be read.
 - **Filing** is by fixed rules, with no AI: `filing.ts` finds the institution and type, `reading.ts` the
   title, number and date, and `references.ts` the next number in each institution's own way of writing
   them. The rules also look at where earlier documents like it were put, so a correction teaches them.

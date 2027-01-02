@@ -374,7 +374,7 @@ function settingsWith(xml: XmlDocument, old: Element | undefined, changes: strin
 // line with one in it grows to fit.
 function placeSignature(paragraph: Element, signature: Signature, index: number, marked: boolean) {
   const xml = paragraph.ownerDocument as XmlDocument;
-  replaceMarker(paragraph, ['s', 'signature'], () => [...(marked ? [markOf(xml, index)] : []), pictureOf(xml, signature, index)]);
+  replaceMarker(paragraph, Object.keys(SIGNS), () => [...(marked ? [markOf(xml, index)] : []), pictureOf(xml, signature, index)]);
   const old = child(paragraph, 'pPr');
   const spacing = old && child(old, 'spacing');
   const space = ['before', 'after'].map((side) => (spacing?.getAttributeNS(W, side) ? ` w:${side}="${spacing.getAttributeNS(W, side)}"` : '')).join('');
@@ -432,6 +432,11 @@ function placeBlock(paragraph: Element, signature: Signature, date: string, inde
 }
 
 // Fills in a Word file's markers. A place nobody has been chosen for keeps its marker.
+// A preview leaves room for each signature and no more: the signing screen draws the signature there itself,
+// so that choosing or resizing one shows at once. Where nobody has been chosen, it's the usual room.
+const CLEAR = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=', 'base64');
+const ROOM = { png: CLEAR, width: 48, ratio: 0.4, name: '', post: '', institution: '' };
+
 export function fillWord(docx: Uint8Array, { ref, date, signatures, marked = false }: Filling): Uint8Array {
   const { files, parts } = open(docx);
   const pictures: { id: string; path: string }[] = [];
@@ -447,15 +452,12 @@ export function fillWord(docx: Uint8Array, { ref, date, signatures, marked = fal
       for (const name of names) {
         if (!(name in SIGNS)) continue;
         const index = place++;
-        const signature = signatures[index];
-        if (!signature) {
-          if (marked) paragraph.insertBefore(markOf(xml, index), child(paragraph, 'pPr')?.nextSibling ?? (child(paragraph, 'pPr') ? null : paragraph.firstChild));
-          continue;
-        }
+        const signature = signatures[index] ?? (marked ? ROOM : null);
+        if (!signature) continue;
         const path = `media/csa-signature-${index + 1}.png`;
-        files[`word/${path}`] = signature.png;
+        files[`word/${path}`] = marked ? CLEAR : signature.png;
         pictures.push({ id: linkId(index), path });
-        if (SIGNS[name] === 'signature') placeSignature(paragraph, signature, index, marked);
+        if (SIGNS[name] === 'signature' || signature === ROOM) placeSignature(paragraph, signature, index, marked);
         else placeBlock(paragraph, signature, date, index, marked);
       }
     }

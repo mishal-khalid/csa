@@ -12,7 +12,7 @@ import { clientIp, userAgent } from '../security/request.js';
 import { LibraryService } from './library.service.js';
 import { SignatoriesService } from './signatories.service.js';
 import { SigningService } from './signing.service.js';
-import { placedStamp } from './stamping.js';
+import { placedStamps } from './stamping.js';
 import { StampsService } from './stamps.service.js';
 import { MOST_PLACES } from './word.js';
 
@@ -39,7 +39,7 @@ const draftBody = z
     institution: institution.nullable(),
     type: text(60).nullable(),
     places: z.array(z.object({ signatoryId: z.uuid().nullable(), postId: z.uuid().nullable(), width }).strict()).max(MOST_PLACES),
-    stamp: placedStamp.nullable(),
+    stamps: placedStamps,
     standIns: z.boolean(),
   })
   .strict();

@@ -179,11 +179,11 @@ describe('a PDF signed somewhere else', () => {
 describe.runIf(running)('signing a Word file', () => {
   const file = wordFile(title(`Notice on Signing ${tag}`) + p('Reference No.: {{ref}} Date: {{date}}') + p(`Made by the ${office}, and by nobody else.`) + p('{{s}}') + p(signer) + p('Chief Tester, as typed') + p('{{sign}}'));
   const start = async (bytes: Uint8Array = file) => send('post', '/drafts', { path: await upload('word', bytes), name: 'notice.docx', today: '2027-01-02' });
-  type Draft = { id: string; revision: number; title: string; reference: string; signedOn: string; institution: { id: string } | { name: string } | null; type: string | null; places: { signatoryId: string | null; postId: string | null; width: number }[]; standIns: boolean; stamp: object | null };
+  type Draft = { id: string; revision: number; title: string; reference: string; signedOn: string; institution: { id: string } | { name: string } | null; type: string | null; places: { signatoryId: string | null; postId: string | null; width: number }[]; standIns: boolean; stamps: Record<string, unknown>[] };
   const change = (draft: Draft, extra: object = {}) => {
-    const { revision, title, reference, signedOn, type, standIns, stamp } = draft;
+    const { revision, title, reference, signedOn, type, standIns, stamps } = draft;
     const institution = draft.institution && ('id' in draft.institution ? { id: draft.institution.id } : { name: draft.institution.name });
-    return send('patch', `/drafts/${draft.id}`, { revision, title, reference, signedOn, type, standIns, stamp, institution, places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), ...extra });
+    return send('patch', `/drafts/${draft.id}`, { revision, title, reference, signedOn, type, standIns, stamps, institution, places: draft.places.map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), ...extra });
   };
   const sign = async (draft: Draft, cookies = admin) => {
     const options = await send('post', `/drafts/${draft.id}/sign/options`, { revision: draft.revision }, cookies);
@@ -253,29 +253,123 @@ describe.runIf(running)('signing a Word file', () => {
 
   it('stamps it beside the signature by itself, or wherever it’s put', async () => {
     let draft = (await start()).body.draft;
-    expect(draft).toMatchObject({ stamped: false, stamp: { stampId, auto: true, page: 0 } });
+    expect(draft).toMatchObject({ stamped: false, stamps: [{ stampId, auto: true, page: 0 }] });
     const [first, second] = draft.places;
     const post = (await get('/signatories')).body.signatories.find(({ id }: { id: string }) => id === signatoryId).posts[0];
     draft = (await change(draft, { reference: 'X/1', places: [first, { ...second, signatoryId, postId: post.id }].map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })) }).expect(200)).body.draft;
     const placed = (await send('post', `/drafts/${draft.id}/preview`).expect(200)).body;
     // against the right margin (an inch, on A4) and on the page the signature is on
-    expect(placed.stamp).toMatchObject({ auto: true, page: 1, x: expect.closeTo(210 - 25.4 - 19, 0) });
+    expect(placed.stamps).toEqual([expect.objectContaining({ auto: true, page: 1, x: expect.closeTo(210 - 25.4 - 19, 0) })]);
 
     // moving it changes what's signed, but the pages needn't be drawn again
     draft = (await get(`/drafts/${draft.id}`)).body.draft;
-    const moved = (await change(draft, { stamp: { ...draft.stamp, auto: false, x: 60, y: 90, angle: -12 } }).expect(200)).body.draft;
-    expect(moved).toMatchObject({ revision: draft.revision + 1, stamp: { auto: false, x: 60, y: 90, angle: -12 } });
-    expect((await send('post', `/drafts/${draft.id}/preview`).expect(200)).body).toMatchObject({ drawn: placed.drawn, revision: moved.revision, stamp: { x: 60 } });
+    const [stamp] = draft.stamps;
+    const moved = (await change(draft, { stamps: [{ ...stamp, auto: false, x: 60, y: 90, angle: -12 }] }).expect(200)).body.draft;
+    expect(moved).toMatchObject({ revision: draft.revision + 1, stamps: [{ auto: false, x: 60, y: 90, angle: -12 }] });
+    expect((await send('post', `/drafts/${draft.id}/preview`).expect(200)).body).toMatchObject({ drawing: placed.drawing, revision: moved.revision, stamps: [{ x: 60 }] });
     expect((await sign(draft)).body.code).toBe('changed_meanwhile');
     // and back beside the signature, straight away
-    const back = (await change(moved, { stamp: { ...moved.stamp, auto: true, angle: 0 } }).expect(200)).body.draft;
-    expect(back.stamp).toEqual(placed.stamp);
+    const back = (await change(moved, { stamps: [{ ...moved.stamps[0], auto: true, angle: 0 }] }).expect(200)).body.draft;
+    expect(back.stamps).toEqual(placed.stamps);
 
     const signed = await sign(back);
     expect(signed.body.document).toMatchObject({ stamp: office });
-    const pdf = await PDFDocument.load(new Uint8Array(await (await fetch((await get(`/${signed.body.document.id}`)).body.links.view)).arrayBuffer()));
-    const pictures = pdf.context.enumerateIndirectObjects().filter(([, object]) => /\/Subtype \/Image/.test(String((object as { dict?: unknown }).dict ?? '')) && /\/Width 400\b/.test(String((object as { dict?: unknown }).dict)));
-    expect(pictures.length).toBeGreaterThan(0);
+    expect(await stampsIn(signed.body.document.id)).toHaveLength(1);
+  }, 120_000);
+
+  // the stamps' pictures in a signed document's PDF; each is 400 dots wide here
+  const stampsIn = async (id: string) => {
+    const pdf = await PDFDocument.load(new Uint8Array(await (await fetch((await get(`/${id}`)).body.links.view)).arrayBuffer()));
+    return pdf.context.enumerateIndirectObjects().filter(([, object]) => {
+      const about = String((object as { dict?: unknown }).dict ?? '');
+      return /\/Subtype \/Image/.test(about) && /\/Width 400\b/.test(about) && /\/ColorSpace \/DeviceRGB/.test(about);
+    });
+  };
+
+  it('takes as many stamps as it’s given, each in its own place', async () => {
+    const partner = `Partner Office ${tag}`;
+    const { id: partnerStamp } = (await send('post', '/stamps', { institution: { name: partner }, name: '', width: 30 }).expect(201)).body.stamp;
+    await send('put', `/stamps/${partnerStamp}/image`, { image: png(400, 400).toString('base64') }).expect(200);
+    const one = wordFile(title(`Notice by Two Offices ${tag}`) + p(`Made by the ${office}.`) + p('{{s}}') + p(signer));
+    let draft = (await start(one)).body.draft;
+    await send('post', `/drafts/${draft.id}/preview`).expect(200);
+    draft = (await get(`/drafts/${draft.id}`)).body.draft;
+    const [own] = draft.stamps;
+    const add = (id: string, stamp = partnerStamp, width = 30) => ({ id, stampId: stamp, auto: true, page: 0, x: 0, y: 0, width, angle: 0 });
+
+    // another office's goes beside the first, standing level with it, and the same stamp can be used twice
+    draft = (await change(draft, { stamps: [own, add('two'), { ...add('three', stampId, 38), auto: false, page: 1, x: 40, y: 50, angle: 20 }] }).expect(200)).body.draft;
+    expect(draft.stamps[0]).toEqual(own);
+    expect(draft.stamps[1]).toMatchObject({ page: 1, x: expect.closeTo(own.x - 19 - 4 - 15, 1), y: expect.closeTo(own.y + 19 - 15, 1) });
+    expect(draft.stamps[2]).toMatchObject({ page: 1, x: 40, y: 50, angle: 20 });
+
+    // one that grows does so from the corner it stands in; where it goes isn't for whoever sends it to say
+    draft = (await change(draft, { stamps: [own, { ...draft.stamps[1], width: 40, x: 1, y: 1 }, draft.stamps[2]] }).expect(200)).body.draft;
+    expect(draft.stamps[1]).toMatchObject({ auto: true, width: 40, x: expect.closeTo(own.x - 19 - 4 - 20, 1), y: expect.closeTo(own.y + 19 - 20, 1) });
+
+    // one that's added while there's a drawing to come has its place at once
+    const hurried = (await change(draft, { signedOn: '2027-05-06', places: [{ ...draft.places[0], width: 60 }].map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })), stamps: [...draft.stamps, add('four')] }).expect(200)).body.draft;
+    expect(hurried.stamps[3]).toMatchObject({ page: 1, auto: true });
+    draft = (await change(hurried, { stamps: draft.stamps }).expect(200)).body.draft;
+    await send('post', `/drafts/${draft.id}/preview`).expect(200);
+    draft = (await get(`/drafts/${draft.id}`)).body.draft;
+
+    // two can't go by the same id, and a stamp has to be one that's there
+    expect((await change(draft, { stamps: [own, own] })).status).toBe(400);
+    expect((await change(draft, { stamps: [add('x', '3f0c7d52-7a53-4c5e-9d39-0d1a5a2b6c11')] })).body.code).toBe('no_stamp');
+
+    // given to another institution, only the first office's own change to that one's
+    const places = (await get('/stamps')).body.stamps.map(({ institution }: { institution: { id: string; name: string } }) => institution);
+    const idOf = (name: string) => ({ id: places.find((one: { name: string }) => one.name === name).id });
+    const given = (await change(draft, { institution: idOf(partner) }).expect(200)).body.draft;
+    expect(given.stamps.map((stamp: { stampId: string }) => stamp.stampId)).toEqual([partnerStamp, partnerStamp, partnerStamp]);
+    expect(given.stamps[2]).toMatchObject({ auto: false, x: 40, y: 50 });
+    draft = (await change(given, { institution: idOf(office), stamps: draft.stamps }).expect(200)).body.draft;
+
+    draft = (await change(draft, { type: 'Notice' }).expect(200)).body.draft;
+    await send('post', `/drafts/${draft.id}/preview`).expect(200);
+    draft = (await get(`/drafts/${draft.id}`)).body.draft;
+    const signed = await sign(draft);
+    expect(signed.body.document).toMatchObject({ stamp: `${office}; ${partner}` });
+    // the one used twice is in the file once
+    expect(await stampsIn(signed.body.document.id)).toHaveLength(2);
+
+    // taken out of the library meanwhile, it stops the signing
+    let last = (await start(one)).body.draft;
+    await send('post', `/drafts/${last.id}/preview`).expect(200);
+    last = (await change((await get(`/drafts/${last.id}`)).body.draft, { type: 'Notice', stamps: [add('gone')] }).expect(200)).body.draft;
+    await send('delete', `/stamps/${partnerStamp}`).expect(204);
+    expect((await sign(last)).body.code).toBe('no_stamp');
+    await send('delete', `/drafts/${last.id}`).expect(204);
+  }, 120_000);
+
+  it('keeps what’s shown up with every change, and draws it again only for what’s printed', async () => {
+    const one = wordFile(title(`Notice in a Hurry ${tag}`) + p('Dated {{date}}') + p('{{s}}') + p(signer));
+    let draft = (await start(one)).body.draft;
+    const look = () => send('post', `/drafts/${draft.id}/preview`);
+    const first = (await look().expect(200)).body;
+    draft = (await change(draft, { title: 'Another title', type: 'Notice' }).expect(200)).body.draft;
+    expect((await look().expect(200)).body).toMatchObject({ revision: draft.revision, drawing: first.drawing });
+
+    // changed while it's being drawn: that drawing is refused, and the next one is of the newest
+    draft = (await change(draft, { places: [{ ...draft.places[0], width: 30 }].map(({ signatoryId, postId, width }) => ({ signatoryId, postId, width })) }).expect(200)).body.draft;
+    const slow = look().then((res) => res);
+    await new Promise((done) => setTimeout(done, 150));
+    draft = (await change(draft, { signedOn: '2027-03-04' }).expect(200)).body.draft;
+    expect((await slow).body.code).toBe('changed_meanwhile');
+    const newest = (await look().expect(200)).body;
+    expect(newest.revision).toBe(draft.revision);
+    expect(newest.drawing).not.toBe(first.drawing);
+    expect(await textOf(new Uint8Array(await (await fetch(newest.url)).arrayBuffer()))).toContain('Dated 4 March 2027');
+    // only the newest is kept
+    expect((await fetch(first.url)).status).toBe(404);
+
+    // a signature that’s changed in the library has to be looked at again before it’s signed with
+    await send('put', `/signatories/${signatoryId}/image`, { image: png(320, 90).toString('base64') }).expect(200);
+    draft = (await get(`/drafts/${draft.id}`)).body.draft;
+    expect((await sign(draft)).body.code).toBe('changed_meanwhile');
+    expect((await look().expect(200)).body.drawing).not.toBe(newest.drawing);
+    expect((await sign((await get(`/drafts/${draft.id}`)).body.draft)).status).toBe(200);
   }, 120_000);
 
   it('names a font it doesn’t have, and signs without it only once that’s accepted', async () => {
@@ -284,6 +378,18 @@ describe.runIf(running)('signing a Word file', () => {
     draft = (await change(draft, { type: 'Notice', institution: { name: office } }).expect(200)).body.draft;
     expect((await send('post', `/drafts/${draft.id}/preview`).expect(200)).body.missingFonts).toEqual(['Nowhere Sans']);
     expect((await sign(draft)).body.code).toBe('fonts_missing');
+    // once it comes from the Mac, the document is drawn again with it
+    const again = async () => (await send('post', `/drafts/${draft.id}/preview`).expect(200)).body.drawing;
+    const before = await again();
+    expect(await again()).toBe(before);
+    const font = { sha256: createHash('sha256').update(tag).digest('hex'), ext: 'ttf', face: 0, fileName: `${tag}.ttf`, family: `Elsewhere ${tag}`, legacyFamily: `Elsewhere ${tag}`, style: 'Regular', full: tag, postscript: tag, weight: 400, italic: false, variable: false };
+    await prisma.font.create({ data: font });
+    try {
+      expect(await again()).not.toBe(before);
+    } finally {
+      await prisma.font.deleteMany({ where: { sha256: font.sha256 } });
+    }
+    await again();
     const accepted = (await change(draft, { standIns: true }).expect(200)).body.draft;
     expect(accepted.revision).toBe(draft.revision);
     expect((await sign(accepted)).status).toBe(200);

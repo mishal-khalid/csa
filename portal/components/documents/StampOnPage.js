@@ -25,9 +25,23 @@ function pageAt(x, y, sheet) {
   return { page: Number(page.dataset.sheet), x: (x - box.left) * scale, y: (y - box.top) * scale, wide: millimetres, tall: box.height * scale };
 }
 
-// What the stamp does while it's held: where it is under the pointer, until it's let go of. `held` is null
-// when it isn't. The stamp is { page, x, y, width, angle, … }, measured as documents/stamping.ts does.
-export function useHeldStamp(stamp, onPlace) {
+// The stamp moved to another page, to the same place on it, or as near as that page is large
+export function onPage(stamp, number) {
+  const sheet = document.querySelector(`[data-sheet="${number}"]`);
+  const wide = Number(sheet?.dataset.millimetres);
+  const place = wide ? { x: Math.min(stamp.x, wide), y: Math.min(stamp.y, (wide * sheet.offsetHeight) / sheet.offsetWidth) } : {};
+  return { ...stamp, auto: false, page: number, ...place };
+}
+
+// Brings a stamp into view, where the pages are beside what's being pressed rather than above it.
+export function show(id) {
+  if (!window.matchMedia("(min-width: 64rem)").matches) return;
+  document.querySelector(`[data-stamp="${id}"]`)?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+}
+
+// What a stamp does while it's held: where it is under the pointer, until it's let go of. `held` is null
+// when none is. A stamp is { id, page, x, y, width, angle, … }, measured as documents/stamping.ts does.
+export function useHeldStamp(onPlace) {
   const [held, setHeld] = useState(null);
   const stop = useRef(null);
   useEffect(() => () => stop.current?.(), []);
@@ -57,7 +71,7 @@ export function useHeldStamp(stamp, onPlace) {
   }
 
   // dragged from wherever it was taken hold of, onto another page too
-  function drag(event) {
+  function drag(event, stamp) {
     const from = pageAt(event.clientX, event.clientY, stamp.page);
     const grip = { x: from.x - stamp.x, y: from.y - stamp.y };
     follow(event, (e) => {
@@ -66,12 +80,12 @@ export function useHeldStamp(stamp, onPlace) {
     });
   }
   // turned around its middle; with Shift, by 15° at a time
-  function turn(event) {
+  function turn(event, stamp) {
     const box = event.currentTarget.closest("[data-stamp]").getBoundingClientRect();
     const [cx, cy] = [box.left + box.width / 2, box.top + box.height / 2];
     follow(event, (e) => ({ ...stamp, angle: turned((Math.atan2(e.clientX - cx, cy - e.clientY) * 180) / Math.PI, e.shiftKey ? 15 : 0) }));
   }
-  function key(event) {
+  function key(event, stamp) {
     const step = event.shiftKey ? 5 : 1;
     const by = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
     const spin = { "[": -1, "]": 1, "{": -15, "}": 15 }[event.key];
@@ -83,18 +97,28 @@ export function useHeldStamp(stamp, onPlace) {
   return { held, drag, turn, key };
 }
 
-// The stamp on a page of the document, as it will be pressed on: dragged by its middle and turned by the
-// handle over it. The arrow keys move it, and [ and ] turn it.
-export default function StampOnPage({ stamp, src, ratio, millimetres, pageRatio, name, held, drag, turn, onKeyDown, still }) {
-  const { x, y, width, angle } = stamp;
+// A stamp on a page of the document, as it will be pressed on: dragged by its middle and turned by the
+// handle over it. The arrow keys move it, [ and ] turn it, and Delete takes it off. The `chosen` one is on
+// top, so that its handle can be reached where stamps are close together.
+export default function StampOnPage({ stamp, src, ratio, millimetres, pageRatio, name, chosen, held, holding, onChoose, onRemove, still }) {
+  const { id, x, y, width, angle } = stamp;
   return (
     <div
-      data-stamp
+      data-stamp={id}
       role="group"
       tabIndex={still ? -1 : 0}
-      aria-label={`Stamp of ${name}. The arrow keys move it, and the square brackets turn it.`}
-      onPointerDown={still ? undefined : drag}
-      onKeyDown={still ? undefined : onKeyDown}
+      aria-label={`Stamp of ${name}. The arrow keys move it, the square brackets turn it, and Delete takes it off.`}
+      onFocus={onChoose}
+      onPointerDown={still ? undefined : (e) => holding.drag(e, stamp)}
+      onKeyDown={
+        still
+          ? undefined
+          : (e) => {
+              if (e.key !== "Delete" && e.key !== "Backspace") return holding.key(e, stamp);
+              e.preventDefault();
+              onRemove();
+            }
+      }
       style={{
         left: `${((x - width / 2) / millimetres) * 100}%`,
         top: `${((y - (width * ratio) / 2) / (millimetres * pageRatio)) * 100}%`,
@@ -103,7 +127,7 @@ export default function StampOnPage({ stamp, src, ratio, millimetres, pageRatio,
         transform: `rotate(${angle}deg)`,
         mixBlendMode: "multiply",
       }}
-      className={`group absolute z-10 touch-none select-none outline-none ${still ? "" : held ? "cursor-grabbing" : "cursor-grab"}`}
+      className={`group absolute ${chosen ? "z-20" : "z-10"} touch-none select-none outline-none ${still ? "" : held ? "cursor-grabbing" : "cursor-grab"}`}
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- from memory, nothing to optimise */}
       <img src={src} alt="" draggable={false} className="pointer-events-none size-full" />
@@ -111,7 +135,7 @@ export default function StampOnPage({ stamp, src, ratio, millimetres, pageRatio,
         <>
           <span aria-hidden="true" className={`pointer-events-none absolute -inset-1.5 rounded-lg border-[1.5px] border-dashed transition-colors duration-200 ${held ? "border-ink/60" : "border-transparent group-hover:border-ink/40 group-focus-visible:border-ink"}`} />
           <span
-            onPointerDown={turn}
+            onPointerDown={(e) => holding.turn(e, stamp)}
             title="Turn"
             className={`absolute -top-10 left-1/2 grid size-8 -translate-x-1/2 cursor-grab touch-none place-items-center rounded-full bg-ink text-white transition-opacity duration-200 [@media(pointer:coarse)]:opacity-100 ${held ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus:opacity-100"}`}
           >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const API = process.env.NEXT_PUBLIC_API_URL;
 
@@ -29,6 +29,41 @@ export function usePicture(path, ready, version = 0) {
   }, [path, ready, version]);
 
   return src;
+}
+
+// The same for several at once, as { path: address }. Each is fetched once, and stays until this is gone;
+// with a new `version`, what's here is shown until its newer one is.
+export function usePictures(paths, version = 0) {
+  const [pictures, setPictures] = useState({});
+  const fetched = useRef({ version, paths: new Set() });
+  const addresses = useRef([]);
+  const wanted = [...new Set(paths)].sort().join(" ");
+
+  useEffect(() => {
+    if (fetched.current.version !== version) fetched.current = { version, paths: new Set() };
+    const { paths } = fetched.current;
+    for (const path of wanted.split(" ").filter((path) => path && !paths.has(path))) {
+      paths.add(path);
+      fetch(`${API}/documents/${path}/image`, { credentials: "include" })
+        .then((res) => (res.ok ? res.blob() : Promise.reject()))
+        .then((blob) => {
+          const address = URL.createObjectURL(blob);
+          addresses.current.push(address);
+          setPictures((now) => ({ ...now, [path]: address }));
+        })
+        .catch(() => paths.delete(path));
+    }
+  }, [wanted, version]);
+  useEffect(
+    () => () => {
+      addresses.current.forEach((address) => URL.revokeObjectURL(address));
+      addresses.current = [];
+      fetched.current = { version: null, paths: new Set() };
+    },
+    [],
+  );
+
+  return pictures;
 }
 
 export default function SignatureImage({ person, version = 0, className = "" }) {

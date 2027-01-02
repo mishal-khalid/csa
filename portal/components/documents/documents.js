@@ -39,7 +39,7 @@ export function problemFor({ status, data }) {
     unknown_markers: `This file has a marker that isn’t known: ${list(data?.markers ?? [""])}. Use {{s}}, {{sign}}, {{ref}} or {{date}}.`,
     unusable_pdf: data?.message ?? "This file couldn’t be read as a PDF.",
     duplicate: data?.duplicate && `This is in the library already: “${data.duplicate.title}”.`,
-    changed_meanwhile: "This document has changed since you opened it. Reload the page and check it again.",
+    changed_meanwhile: "This document had changed, so it’s been brought up to date. Check it, then sign again.",
     no_converter: "The converter isn’t running, so the PDF can’t be made.",
     not_converted: "This Word file couldn’t be turned into a PDF. Open it in Word, save it again and upload that.",
     no_fingerprint: "No fingerprint is linked to your account yet. The main account links one in Fingerprints.",

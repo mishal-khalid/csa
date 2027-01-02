@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { stampOf } from "@/lib/stamp";
 import Dialog from "../Dialog";
-import { TrashIcon, UploadIcon } from "../dashboard/icons";
+import { TrashIcon } from "../dashboard/icons";
 import Combo from "./Combo";
 import { base64, field, primary, problemFor, quiet, unreachable } from "./documents";
 import { Slider } from "./PersonForm";
+import PictureButtons from "./PictureButtons";
 import { usePicture } from "./SignatureImage";
 import { institutionNamed, institutionNames } from "./useLibrary";
+import { usePaste } from "./usePaste";
 
 const label = "mb-2 block text-sm font-medium";
 
@@ -36,6 +38,7 @@ export default function StampForm({ stamp, choices, onClose, onSaved }) {
     if (blob) setPicture({ blob, address: URL.createObjectURL(blob) });
     else setProblem("No stamp could be found in that picture. Try a clearer one.");
   }
+  const paste = usePaste(choose, setProblem, !removing);
 
   async function save(e) {
     e.preventDefault();
@@ -95,19 +98,7 @@ export default function StampForm({ stamp, choices, onClose, onSaved }) {
               <span className="text-[14px] text-ink/45">No stamp yet</span>
             )}
           </div>
-          <label className={`${quiet} mt-4 w-full cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ink`}>
-            <UploadIcon className="size-[18px]" />
-            {shown ? "Choose another picture" : "Choose a picture"}
-            <input
-              type="file"
-              accept="image/*"
-              className="sr-only"
-              onChange={(e) => {
-                choose(e.target.files[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
+          <PictureButtons again={shown} onFile={choose} onPaste={paste} />
           <div className="mt-4">
             <Slider name="Size" value={form.width} onChange={(width) => set({ width })} min={20} max={60} unit=" mm" />
           </div>

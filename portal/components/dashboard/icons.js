@@ -256,6 +256,27 @@ export function UploadIcon(props) {
   );
 }
 
+// a clipboard with a picture on it
+export function PasteIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" {...stroke} {...props}>
+      <path d="M7 4.25H5.75a1.5 1.5 0 0 0-1.5 1.5v10a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5v-10a1.5 1.5 0 0 0-1.5-1.5H13" />
+      <rect x="7" y="2.75" width="6" height="3" rx="1" />
+      <path d="M6.75 14.25l2.4-2.9 1.7 1.8 1.1-1.3 1.3 2.4" />
+      <circle cx="12.4" cy="9.3" r="0.6" />
+    </svg>
+  );
+}
+
+// an arrow turning back
+export function UndoIcon(props) {
+  return (
+    <svg viewBox="0 0 20 20" {...stroke} {...props}>
+      <path d="M7 4L3.5 7.5 7 11M3.5 7.5h8a4.5 4.5 0 0 1 0 9H8" />
+    </svg>
+  );
+}
+
 // an arrow down into a tray
 export function DownloadIcon(props) {
   return (
